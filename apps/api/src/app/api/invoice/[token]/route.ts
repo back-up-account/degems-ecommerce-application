@@ -1,8 +1,10 @@
 import { NextResponse } from 'next/server';
 import { getBankTransferDetails } from '@api/lib/bank-transfer';
 import { hashInvoiceToken } from '@api/lib/orders';
+import { calculateDeliveryCalendarRange } from '@api/lib/delivery-estimate';
 import { instrumentHttpHandler } from '@api/lib/http-metrics';
 import { prisma } from '@api/lib/prisma';
+import { isPaystackEnabled } from '@api/lib/paystack';
 
 async function getInvoice(
   _request: Request,
@@ -29,23 +31,64 @@ async function getInvoice(
           deliveryFee: true,
           deliveryZoneName: true,
           deliveryAddress: true,
+          estimatedDeliveryMinBusinessDays: true,
+          estimatedDeliveryMaxBusinessDays: true,
+          pickupLocationSnapshot: true,
           total: true,
           items: {
             select: { id: true, name: true, variantName: true, quantity: true, unitPrice: true },
           },
-          payment: { select: { status: true, reference: true } },
+          payment: {
+            select: {
+              status: true,
+              method: true,
+              reference: true,
+              confirmedAt: true,
+              attempts: {
+                where: { provider: 'paystack' },
+                orderBy: { createdAt: 'desc' },
+                take: 1,
+                select: {
+                  status: true,
+                  reference: true,
+                  authorizationUrl: true,
+                  lastVerifiedAt: true,
+                },
+              },
+            },
+          },
         },
       },
     },
   });
 
-  if (!access?.order.payment) {
+  const order = access?.order;
+  if (!order?.payment) {
     return NextResponse.json({ message: 'Invoice not found.' }, { status: 404 });
   }
 
+  const showDeliveryEstimate = order.status !== 'cancelled' && order.status !== 'expired';
+  const estimateAnchor = !showDeliveryEstimate
+    ? null
+    : order.payment.confirmedAt ?? new Date();
+  const estimateDates = estimateAnchor
+    && order.estimatedDeliveryMinBusinessDays !== null
+    && order.estimatedDeliveryMaxBusinessDays !== null
+    ? calculateDeliveryCalendarRange(
+      order.estimatedDeliveryMinBusinessDays,
+      order.estimatedDeliveryMaxBusinessDays,
+      estimateAnchor,
+    )
+    : null;
+
   return NextResponse.json({
-    order: access.order,
+    order: {
+      ...order,
+      estimatedDeliveryStartDate: estimateDates?.startDate ?? null,
+      estimatedDeliveryEndDate: estimateDates?.endDate ?? null,
+    },
     bankDetails: getBankTransferDetails(),
+    paystackEnabled: isPaystackEnabled(),
   }, {
     headers: {
       'Cache-Control': 'no-store',

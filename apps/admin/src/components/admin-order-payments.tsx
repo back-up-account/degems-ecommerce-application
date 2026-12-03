@@ -2,8 +2,9 @@
 
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
+import { formatDeliveryEstimate } from '@api/lib/delivery';
+import { formatDeliveryCalendarRange } from '@api/lib/delivery-estimate';
 import { formatNairaFromKobo } from '@api/lib/utils';
-import { getFulfillmentAction } from '@api/lib/order-fulfillment-status';
 import type { AdminOrder } from '@api/lib/admin-dashboard-types';
 
 export function AdminOrderPayments({
@@ -13,6 +14,7 @@ export function AdminOrderPayments({
   canManagePayments = true,
   canViewOrderValues = true,
   canViewDeliveryAddress = true,
+  demoMode = false,
 }: {
   orders: AdminOrder[];
   canFulfill?: boolean;
@@ -20,6 +22,7 @@ export function AdminOrderPayments({
   canManagePayments?: boolean;
   canViewOrderValues?: boolean;
   canViewDeliveryAddress?: boolean;
+  demoMode?: boolean;
 }) {
   const router = useRouter();
   const [busyOrder, setBusyOrder] = useState<string | null>(null);
@@ -27,7 +30,7 @@ export function AdminOrderPayments({
   const [cancelFormOrder, setCancelFormOrder] = useState<string | null>(null);
   const [cancelReasons, setCancelReasons] = useState<Record<string, string>>({});
   const [refundReferences, setRefundReferences] = useState<Record<string, string>>({});
-  const [dispatchDetails, setDispatchDetails] = useState<Record<string, { provider: string; reference: string }>>({});
+  const [paystackRefundAmounts, setPaystackRefundAmounts] = useState<Record<string, string>>({});
 
   async function confirmPayment(orderId: string) {
     setBusyOrder(orderId);
@@ -44,7 +47,9 @@ export function AdminOrderPayments({
         return;
       }
 
-      setMessage(result.alreadyConfirmed ? 'Payment was already confirmed.' : 'Payment confirmed and recorded.');
+      setMessage(result.alreadyConfirmed
+        ? 'Payment was already confirmed.'
+        : demoMode ? 'Demo payment simulated; the order is confirmed.' : 'Payment confirmed and recorded.');
       router.refresh();
     } catch {
       setMessage('Could not reach the server. Try again shortly.');
@@ -53,25 +58,27 @@ export function AdminOrderPayments({
     }
   }
 
-  async function advanceFulfillment(orderId: string, status: string, label: string, dispatch?: { provider: string; reference: string }) {
+  async function reconcilePaystackPayment(orderId: string) {
     setBusyOrder(orderId);
     setMessage('');
     try {
-      const response = await fetch('/api/admin/orders/fulfillment', {
-        method: 'PATCH',
+      const response = await fetch('/api/admin/orders/paystack-reconcile', {
+        method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ orderId, status, ...(dispatch ? { dispatch } : {}) }),
+        body: JSON.stringify({ orderId }),
       });
-      const result = (await response.json()) as { message?: string; alreadyUpdated?: boolean };
+      const result = await response.json() as { message?: string; status?: string };
       if (!response.ok) {
-        setMessage(result.message ?? 'Fulfillment status could not be updated.');
+        setMessage(result.message ?? 'Paystack payment could not be reconciled.');
         return;
       }
 
-      setMessage(result.alreadyUpdated ? 'That fulfillment update was already applied.' : label);
+      setMessage(result.status === 'confirmed'
+        ? 'Paystack transaction verified and the order confirmed.'
+        : `Paystack verification result: ${(result.status ?? 'pending').replaceAll('_', ' ')}.`);
       router.refresh();
     } catch {
-      setMessage('Could not reach the server. Try again shortly.');
+      setMessage('Could not reach the server. Paystack reconciliation was not confirmed.');
     } finally {
       setBusyOrder(null);
     }
@@ -101,7 +108,11 @@ export function AdminOrderPayments({
       setMessage(result.alreadyCancelled
         ? 'This order was already cancelled.'
         : result.paymentStatus === 'refund_pending'
-          ? 'Order cancelled. Record the refund after the bank transfer has actually been sent.'
+          ? orders.find((order) => order.id === orderId)?.payment?.method === 'paystack'
+            ? 'Order cancelled. Request a Paystack refund and wait for provider confirmation.'
+            : orders.find((order) => order.id === orderId)?.payment?.method === 'demo'
+              ? 'Demo order cancelled. Simulate its refund from the payment actions.'
+            : 'Order cancelled. Record the refund after the bank transfer has actually been sent.'
           : 'Order cancelled and reserved stock released.');
       setCancelFormOrder(null);
       router.refresh();
@@ -113,7 +124,11 @@ export function AdminOrderPayments({
   }
 
   async function recordRefund(orderId: string) {
-    const refundReference = refundReferences[orderId]?.trim() ?? '';
+    const simulatedDemoRefund = demoMode
+      && orders.find((order) => order.id === orderId)?.payment?.method === 'demo';
+    const refundReference = simulatedDemoRefund
+      ? `DEMO-REF-${orderId.slice(0, 8).toUpperCase()}`
+      : refundReferences[orderId]?.trim() ?? '';
     if (refundReference.length < 4) {
       setMessage('Enter the actual bank refund reference.');
       return;
@@ -133,10 +148,45 @@ export function AdminOrderPayments({
         return;
       }
 
-      setMessage(result.alreadyRefunded ? 'This refund was already recorded.' : 'Refund recorded.');
+      setMessage(result.alreadyRefunded
+        ? 'This refund was already recorded.'
+        : demoMode ? 'Demo refund simulated.' : 'Refund recorded.');
       router.refresh();
     } catch {
       setMessage('Could not reach the server. Try again shortly.');
+    } finally {
+      setBusyOrder(null);
+    }
+  }
+
+  async function refundPaystack(orderId: string) {
+    const rawAmount = paystackRefundAmounts[orderId]?.trim() ?? '';
+    const amountKobo = rawAmount ? Number(rawAmount) : undefined;
+    if (rawAmount && (!Number.isSafeInteger(amountKobo) || (amountKobo ?? 0) <= 0)) {
+      setMessage('Enter a positive whole-kobo refund amount, or leave it blank for the remaining balance.');
+      return;
+    }
+
+    setBusyOrder(orderId);
+    setMessage('');
+    try {
+      const response = await fetch('/api/admin/orders/paystack-refund', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orderId, ...(amountKobo ? { amountKobo } : {}) }),
+      });
+      const result = await response.json() as { message?: string; status?: string };
+      if (!response.ok) {
+        setMessage(result.message ?? 'Paystack refund could not be started.');
+        return;
+      }
+
+      setMessage(result.status === 'processed'
+        ? 'Paystack confirmed the refund.'
+        : `Paystack refund status: ${(result.status ?? 'pending').replaceAll('_', ' ')}. It is not complete until Paystack confirms processing.`);
+      router.refresh();
+    } catch {
+      setMessage('Refund outcome is unknown. Reconcile it in Paystack before trying again.');
     } finally {
       setBusyOrder(null);
     }
@@ -150,7 +200,11 @@ export function AdminOrderPayments({
           {canManagePayments ? 'Orders and payments' : 'Order fulfillment'}
         </h2>
         {canManagePayments ? (
-          <p className="mt-2 text-sm leading-6 text-stone-600">Confirm only after verifying the exact amount has cleared into the DEGEMS bank account. A customer-submitted reference is not proof of payment.</p>
+          <p className="mt-2 text-sm leading-6 text-stone-600">
+            {demoMode
+              ? 'Sandbox only: payment and refund actions update synthetic records and never move money.'
+              : 'Confirm only after verifying the exact amount has cleared into the DEGEMS bank account. A customer-submitted reference is not proof of payment.'}
+          </p>
         ) : null}
       </div>
       {orders.length === 0 ? (
@@ -158,8 +212,10 @@ export function AdminOrderPayments({
       ) : (
         <div className="space-y-4">
           {orders.map((order) => {
-            const fulfillmentAction = getFulfillmentAction(order.status);
-            const cancellable = ['pending_payment', 'payment_under_review', 'confirmed', 'processing', 'ready_for_dispatch'].includes(order.status);
+            const cancellable = ['pending_payment', 'payment_under_review', 'confirmed', 'processing', 'ready_for_dispatch'].includes(order.status)
+              || (order.status === 'expired'
+                && order.payment?.method === 'paystack'
+                && order.payment.status === 'reconciliation_required');
             return (
               <article key={order.id} className="rounded-2xl border border-stone-200 p-4">
                 <div className="flex flex-wrap justify-between gap-3">
@@ -186,64 +242,45 @@ export function AdminOrderPayments({
                   <p className="font-medium text-stone-900">
                     {order.deliveryMethod === 'door_delivery'
                       ? `Door delivery · ${order.deliveryZoneName ?? 'area unavailable'}`
-                      : 'Free pickup'}
+                      : order.pickupLocationSnapshot
+                        ? `Pickup · ${order.pickupLocationSnapshot.name}`
+                        : 'Free pickup'}
                     {canViewOrderValues ? ` · ${formatNairaFromKobo(order.deliveryFee)}` : ''}
                   </p>
-                    {canViewDeliveryAddress && order.deliveryMethod === 'door_delivery' && order.deliveryAddress ? (
+                  {canViewDeliveryAddress && order.deliveryMethod === 'door_delivery' && order.deliveryAddress ? (
                     <p className="mt-1 whitespace-pre-line">{order.deliveryAddress}</p>
+                  ) : null}
+                  {order.deliveryMethod === 'door_delivery'
+                    && order.estimatedDeliveryMinBusinessDays !== null
+                    && order.estimatedDeliveryMaxBusinessDays !== null ? (
+                      <p className="mt-1">
+                        {order.payment?.status === 'confirmed'
+                          ? 'Estimated delivery'
+                          : 'If payment is confirmed today, estimated delivery'}:
+                        {' '}{order.estimatedDeliveryStartDate && order.estimatedDeliveryEndDate
+                          ? formatDeliveryCalendarRange(
+                            order.estimatedDeliveryStartDate,
+                            order.estimatedDeliveryEndDate,
+                          )
+                          : 'calendar dates will be updated'}
+                        {' '}({formatDeliveryEstimate({
+                          minBusinessDays: order.estimatedDeliveryMinBusinessDays,
+                          maxBusinessDays: order.estimatedDeliveryMaxBusinessDays,
+                        })} after payment confirmation)
+                      </p>
+                    ) : null}
+                  {canViewDeliveryAddress && order.pickupLocationSnapshot ? (
+                    <p className="mt-1 whitespace-pre-line">
+                      {order.pickupLocationSnapshot.address} · {order.pickupLocationSnapshot.phone}
+                      {' · '}{order.pickupLocationSnapshot.openingHours}
+                      {order.pickupLocationSnapshot.instructions ? `\n${order.pickupLocationSnapshot.instructions}` : ''}
+                    </p>
                   ) : null}
                 </div>
                 {canFulfill && order.payment?.status === 'confirmed' ? (
                   <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-stone-100 pt-4 text-sm">
                     <p className="text-stone-600">Fulfillment: <span className="font-medium capitalize text-stone-900">{order.status.replaceAll('_', ' ')}</span></p>
-                    {fulfillmentAction ? (
-                      fulfillmentAction.next === 'shipped' ? (
-                        <div className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
-                          <input
-                            aria-label="Carrier or delivery provider"
-                            placeholder="Carrier / delivery provider"
-                            value={dispatchDetails[order.id]?.provider ?? ''}
-                            onChange={(event) => setDispatchDetails((current) => ({
-                              ...current,
-                              [order.id]: { ...current[order.id], provider: event.target.value, reference: current[order.id]?.reference ?? '' },
-                            }))}
-                            className={inputClass}
-                          />
-                          <input
-                            aria-label="Tracking reference"
-                            placeholder="Tracking reference"
-                            value={dispatchDetails[order.id]?.reference ?? ''}
-                            onChange={(event) => setDispatchDetails((current) => ({
-                              ...current,
-                              [order.id]: { ...current[order.id], provider: current[order.id]?.provider ?? '', reference: event.target.value },
-                            }))}
-                            className={inputClass}
-                          />
-                          <button
-                            type="button"
-                            disabled={busyOrder === order.id}
-                            onClick={() => advanceFulfillment(
-                              order.id,
-                              fulfillmentAction.next,
-                              fulfillmentAction.label,
-                              dispatchDetails[order.id],
-                            )}
-                            className="rounded-full border border-stone-300 px-4 py-2 text-sm font-medium text-stone-800 hover:bg-stone-50 disabled:opacity-50"
-                          >
-                            {busyOrder === order.id ? 'Updating…' : fulfillmentAction.label}
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={busyOrder === order.id}
-                          onClick={() => advanceFulfillment(order.id, fulfillmentAction.next, fulfillmentAction.label)}
-                          className="rounded-full border border-stone-300 px-4 py-2 text-sm font-medium text-stone-800 hover:bg-stone-50 disabled:opacity-50"
-                        >
-                          {busyOrder === order.id ? 'Updating…' : fulfillmentAction.label}
-                        </button>
-                      )
-                    ) : null}
+                    <p className="text-xs text-stone-500">Status changes are managed through the controlled packaging and dispatch workflow.</p>
                   </div>
                 ) : null}
                 {order.dispatchProvider ? (
@@ -298,6 +335,9 @@ export function AdminOrderPayments({
                 {canManagePayments && order.payment ? (
                   <div className="mt-4 flex flex-wrap items-end justify-between gap-3 border-t border-stone-100 pt-4 text-sm">
                     <div>
+                      {order.payment.method ? (
+                        <p className="font-medium text-stone-900">Payment method: {order.payment.method.replaceAll('_', ' ')}</p>
+                      ) : null}
                       <p className="text-stone-500">
                         Payment {order.payment.status.replaceAll('_', ' ')}
                         {order.payment.reference ? ` · DEGEMS reference ${order.payment.reference}` : ''}
@@ -308,7 +348,47 @@ export function AdminOrderPayments({
                         </p>
                       ) : null}
                     </div>
-                    {order.payment.status === 'under_review' ? (
+                    {order.payment.method === 'paystack' && order.payment.attempts?.map((attempt) => (
+                      <div key={attempt.reference} className="w-full rounded-xl bg-slate-50 p-3 text-sm text-slate-700">
+                        <p className="font-medium text-slate-900">Paystack attempt · {attempt.status.replaceAll('_', ' ')}</p>
+                        <p className="mt-1">Invoice reference: {attempt.reference}</p>
+                        <p>Provider transaction: {attempt.providerTransactionId ?? 'Not received'}</p>
+                        <p>Received: {attempt.receivedAmount !== null
+                          ? attempt.receivedCurrency === 'NGN'
+                            ? formatNairaFromKobo(attempt.receivedAmount)
+                            : `${attempt.receivedAmount} kobo units (${attempt.receivedCurrency ?? 'unknown currency'})`
+                          : 'Not verified'}</p>
+                        <p>Payment timestamp: {attempt.providerPaidAt
+                          ? new Date(attempt.providerPaidAt).toLocaleString('en-NG')
+                          : 'Not available'}</p>
+                        {order.status === 'expired' && attempt.status === 'reconciliation_required' ? (
+                          <p role="alert" className="mt-2 font-medium text-amber-900">Late-payment alert: payment needs manual reconciliation; inventory reservation has expired.</p>
+                        ) : attempt.status === 'reconciliation_required' ? (
+                          <p role="alert" className="mt-2 font-medium text-amber-900">Payment requires finance reconciliation before further fulfillment.</p>
+                        ) : null}
+                        {order.payment?.status !== 'confirmed' && order.payment?.status !== 'refunded' ? (
+                          <button
+                            type="button"
+                            disabled={busyOrder === order.id}
+                            onClick={() => reconcilePaystackPayment(order.id)}
+                            className="mt-3 rounded-full border border-slate-400 px-4 py-2 font-medium text-slate-800 hover:bg-white disabled:opacity-50"
+                          >
+                            {busyOrder === order.id ? 'Verifying…' : 'Verify with Paystack'}
+                          </button>
+                        ) : null}
+                      </div>
+                    ))}
+                    {demoMode && order.payment.method === 'demo' && order.payment.status === 'pending' && order.status === 'pending_payment' ? (
+                      <button
+                        type="button"
+                        disabled={busyOrder === order.id}
+                        onClick={() => confirmPayment(order.id)}
+                        className="rounded-full bg-amber-800 px-4 py-2 text-sm font-medium text-white hover:bg-amber-900 disabled:opacity-50"
+                      >
+                        {busyOrder === order.id ? 'Simulating…' : 'Simulate payment'}
+                      </button>
+                    ) : null}
+                    {!demoMode && order.payment.status === 'under_review' ? (
                       <button
                         type="button"
                         disabled={busyOrder === order.id}
@@ -318,7 +398,7 @@ export function AdminOrderPayments({
                         {busyOrder === order.id ? 'Verifying…' : 'Confirm bank credit'}
                       </button>
                     ) : null}
-                    {order.payment.status === 'refund_pending' ? (
+                    {order.payment.status === 'refund_pending' && order.payment.method === 'bank_transfer' ? (
                       <div className="flex flex-wrap gap-2">
                         <input
                           aria-label="Bank refund reference"
@@ -339,6 +419,49 @@ export function AdminOrderPayments({
                         </button>
                       </div>
                     ) : null}
+                    {demoMode && order.payment.status === 'refund_pending' && order.payment.method === 'demo' ? (
+                      <button
+                        type="button"
+                        disabled={busyOrder === order.id}
+                        onClick={() => recordRefund(order.id)}
+                        className="rounded-full bg-amber-800 px-4 py-2 text-sm font-medium text-white hover:bg-amber-900 disabled:opacity-50"
+                      >
+                        {busyOrder === order.id ? 'Simulating…' : 'Simulate refund'}
+                      </button>
+                    ) : null}
+                    {order.payment.method === 'paystack'
+                      && ['refund_pending', 'partially_refunded'].includes(order.payment.status)
+                      && order.status === 'cancelled' ? (
+                        <div className="w-full rounded-xl border border-stone-200 p-3">
+                          <label className="block text-sm text-stone-700">
+                            Partial refund amount in kobo (leave blank for the remaining balance)
+                            <input
+                              inputMode="numeric"
+                              pattern="[0-9]*"
+                              value={paystackRefundAmounts[order.id] ?? ''}
+                              onChange={(event) => setPaystackRefundAmounts((current) => ({
+                                ...current,
+                                [order.id]: event.target.value,
+                              }))}
+                              className={`${inputClass} mt-2`}
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            disabled={busyOrder === order.id}
+                            onClick={() => refundPaystack(order.id)}
+                            className="mt-3 rounded-full bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-700 disabled:opacity-50"
+                          >
+                            {busyOrder === order.id ? 'Requesting…' : 'Request Paystack refund'}
+                          </button>
+                          {order.payment.refunds?.map((refund) => (
+                            <p key={refund.reference} className="mt-2 text-stone-600">
+                              Refund {formatNairaFromKobo(refund.amount)} · {refund.status.replaceAll('_', ' ')}
+                              {refund.completedAt ? ` · completed ${new Date(refund.completedAt).toLocaleString('en-NG')}` : ''}
+                            </p>
+                          ))}
+                        </div>
+                      ) : null}
                     {order.payment.status === 'refunded' ? (
                       <p className="mt-2 text-sm text-emerald-800">Refund recorded · {order.payment.refundReference}</p>
                     ) : null}

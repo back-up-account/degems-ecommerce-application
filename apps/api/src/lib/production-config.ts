@@ -3,11 +3,14 @@ import {
   ProductImageStorageConfigurationError,
   readProductImageStorageConfig,
 } from '@api/lib/product-image-storage-config';
+import { getDemoEnvironmentErrors, isDemoEnvironment } from '@api/lib/demo-environment';
 
 type Environment = Record<string, string | undefined>;
 
 export async function getProductionEnvironmentErrors(env: Environment = process.env) {
   const errors: string[] = [];
+  errors.push(...getDemoEnvironmentErrors(env));
+  const demoEnvironment = isDemoEnvironment(env);
 
   if (!isPostgresUrl(env.DATABASE_URL)) {
     errors.push('DATABASE_URL must be a valid PostgreSQL connection URL.');
@@ -32,7 +35,7 @@ export async function getProductionEnvironmentErrors(env: Environment = process.
 
   requireSecret(env, 'ORDER_EXPIRY_SECRET', errors);
   requireSecret(env, 'NOTIFICATION_WORKER_SECRET', errors);
-  validateSmtp(env, errors);
+  if (!demoEnvironment) validateSmtp(env, errors);
   try {
     readProductImageStorageConfig(env);
   } catch (error) {
@@ -40,12 +43,13 @@ export async function getProductionEnvironmentErrors(env: Environment = process.
     errors.push(error.message);
   }
   validateOptionalCredentials(env, ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET'], errors);
-  validateBankTransfer(env, errors);
+  if (!demoEnvironment) validateBankTransfer(env, errors);
 
   const checkoutEnabled = env.CHECKOUT_ORDERS_ENABLED;
   if (checkoutEnabled !== undefined && checkoutEnabled !== 'true' && checkoutEnabled !== 'false') {
     errors.push('CHECKOUT_ORDERS_ENABLED must be either "true" or "false".');
   }
+  validatePaystack(env, errors);
 
   return errors;
 }
@@ -126,9 +130,37 @@ function validateBankTransfer(env: Environment, errors: string[]) {
     env.DEGEMS_BANK_ACCOUNT_NUMBER?.trim(),
   ];
   const anyBankValue = bankValues.some(Boolean);
-  const checkoutEnabled = env.CHECKOUT_ORDERS_ENABLED === 'true';
+  const checkoutEnabled = env.CHECKOUT_ORDERS_ENABLED === 'true'
+    && env.PAYSTACK_ENABLED !== 'true';
 
   if ((anyBankValue || checkoutEnabled) && (!bankValues[0] || !bankValues[1] || !/^\d{10}$/.test(bankValues[2] ?? ''))) {
     errors.push('Configure DEGEMS_BANK_NAME, DEGEMS_BANK_ACCOUNT_NAME, and a 10-digit DEGEMS_BANK_ACCOUNT_NUMBER before enabling checkout.');
+  }
+}
+
+function validatePaystack(env: Environment, errors: string[]) {
+  const enabled = env.PAYSTACK_ENABLED;
+  if (enabled !== undefined && enabled !== 'true' && enabled !== 'false') {
+    errors.push('PAYSTACK_ENABLED must be either "true" or "false".');
+  }
+  if (enabled !== 'true') return;
+
+  if (!env.PAYSTACK_SECRET_KEY || !/^sk_(test|live)_[A-Za-z0-9]{20,}$/.test(env.PAYSTACK_SECRET_KEY)) {
+    errors.push('PAYSTACK_SECRET_KEY must be a server-side Paystack secret key.');
+  }
+  requireSecret(env, 'PAYSTACK_RECONCILIATION_SECRET', errors);
+  if (!isHttpsOrigin(env.PAYSTACK_CALLBACK_ORIGIN)) {
+    errors.push('PAYSTACK_CALLBACK_ORIGIN must be an HTTPS origin without credentials or a path.');
+  }
+}
+
+function isHttpsOrigin(value: string | undefined) {
+  if (!value) return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !url.username && !url.password
+      && url.pathname === '/' && !url.search && !url.hash;
+  } catch {
+    return false;
   }
 }

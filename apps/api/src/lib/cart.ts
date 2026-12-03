@@ -4,6 +4,12 @@ import { cookies } from 'next/headers';
 import { getServerSession } from 'next-auth';
 import { authConfig } from '@api/lib/auth';
 import { prisma } from '@api/lib/prisma';
+import {
+  calculateEffectivePrice,
+  getApplicablePromotion,
+  loadActivePromotions,
+  type ActivePromotion,
+} from '@api/lib/pricing';
 
 const CART_COOKIE = 'degems_cart';
 const CART_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
@@ -19,6 +25,11 @@ export type CartView = {
     name: string;
     image: string;
     price: number;
+    regularPrice: number;
+    discountAmount: number;
+    discountPercentage: number;
+    promotionCampaignId: string | null;
+    promotionCampaignName: string | null;
     stock: number;
     quantity: number;
     available: boolean;
@@ -84,7 +95,13 @@ export async function readCurrentCart(): Promise<CartView> {
     },
   });
 
-  return cart ? toCartView(cart) : { items: [], itemCount: 0, subtotal: 0 };
+  if (!cart) return { items: [], itemCount: 0, subtotal: 0 };
+  const promotions = await loadActivePromotions(prisma, {
+    productIds: [...new Set(cart.items.map((item) => item.productId))],
+    categoryIds: [...new Set(cart.items.map((item) => item.product.categoryId))],
+    variantIds: [...new Set(cart.items.flatMap((item) => item.variantId ? [item.variantId] : []))],
+  });
+  return toCartView(cart, promotions);
 }
 
 export async function getOrCreateCurrentCart() {
@@ -201,7 +218,8 @@ export async function mergeGuestCartIntoAccount(userId: string, guestCartId: str
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 }
 
-export function toCartView(cart: {
+export function toCartView(
+  cart: {
   items: Array<{
     id: string;
     productId: string;
@@ -212,6 +230,7 @@ export function toCartView(cart: {
       name: string;
       image: string;
       price: number;
+      categoryId: string;
       stock: number;
       published: boolean;
       variants: Array<{ id: string }>;
@@ -225,14 +244,22 @@ export function toCartView(cart: {
       active: boolean;
     } | null;
   }>;
-}): CartView {
+  },
+  promotions: readonly ActivePromotion[] = [],
+): CartView {
   const items = cart.items.map((item) => {
     const hasVariants = item.product.variants.length > 0;
     const selectedVariant = item.variant?.productId === item.productId ? item.variant : null;
     const variantIsValid = hasVariants
       ? Boolean(selectedVariant?.active)
       : item.variantId === null;
-    const price = selectedVariant?.price ?? item.product.price;
+    const regularPrice = selectedVariant?.price ?? item.product.price;
+    const campaign = getApplicablePromotion(promotions, {
+      productId: item.productId,
+      categoryId: item.product.categoryId,
+      variantId: selectedVariant?.id ?? null,
+    });
+    const pricing = calculateEffectivePrice(regularPrice, campaign);
     const stock = selectedVariant ? selectedVariant.stock : item.product.stock;
 
     return {
@@ -243,7 +270,7 @@ export function toCartView(cart: {
       slug: item.product.slug,
       name: item.product.name,
       image: item.product.image,
-      price,
+      ...pricing,
       stock,
       quantity: item.quantity,
       available: item.product.published && variantIsValid && stock >= item.quantity,

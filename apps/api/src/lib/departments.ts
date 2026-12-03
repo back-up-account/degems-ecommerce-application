@@ -6,10 +6,10 @@ export const departments = [
     subcategories: ['Utensils & cookware', 'Storage & organisation', 'Food preparation', 'Baking & drinkware'],
   },
   {
-    name: 'Home Appliances',
+    name: 'Home & Office Essentials',
     slug: 'home-appliances',
-    description: 'Practical appliances selected for dependable everyday household use.',
-    subcategories: ['Cooking appliances', 'Food preparation', 'Cleaning & care', 'Home comfort'],
+    description: 'Practical appliances, workspace equipment, and everyday essentials for comfortable homes and productive offices.',
+    subcategories: ['Cooking appliances', 'Food preparation', 'Cleaning & care', 'Home comfort', 'Office equipment', 'Workspace & organisation'],
   },
   {
     name: 'Health & Wellness',

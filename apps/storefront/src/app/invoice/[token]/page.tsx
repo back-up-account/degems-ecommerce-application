@@ -1,6 +1,9 @@
 import { notFound } from 'next/navigation';
 import { z } from 'zod';
 import { TransferReportForm } from '@/components/transfer-report-form';
+import { PaystackInvoicePayment } from '@/components/paystack-invoice-payment';
+import { formatDeliveryEstimate } from '@api/lib/delivery';
+import { formatDeliveryCalendarRange } from '@api/lib/delivery-estimate';
 import { formatNairaFromKobo } from '@api/lib/utils';
 import { getBackendApiOrigin } from '@storefront/lib/catalog-api';
 
@@ -23,6 +26,18 @@ const invoiceSchema = z.object({
     deliveryFee: z.number().int(),
     deliveryZoneName: z.string().nullable(),
     deliveryAddress: z.string().nullable(),
+    estimatedDeliveryMinBusinessDays: z.number().int().nullable().optional().transform((value) => value ?? null),
+    estimatedDeliveryMaxBusinessDays: z.number().int().nullable().optional().transform((value) => value ?? null),
+    estimatedDeliveryStartDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional().transform((value) => value ?? null),
+    estimatedDeliveryEndDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional().transform((value) => value ?? null),
+    pickupLocationSnapshot: z.object({
+      name: z.string(),
+      address: z.string(),
+      phone: z.string(),
+      email: z.string().nullable(),
+      instructions: z.string().nullable(),
+      openingHours: z.string(),
+    }).nullable(),
     total: z.number().int(),
     items: z.array(z.object({
       id: z.string(),
@@ -33,7 +48,14 @@ const invoiceSchema = z.object({
     })),
     payment: z.object({
       status: z.string(),
+      method: z.string(),
       reference: z.string(),
+      attempts: z.array(z.object({
+        status: z.string(),
+        reference: z.string(),
+        authorizationUrl: z.string().nullable(),
+        lastVerifiedAt: z.string().nullable(),
+      })).optional().default([]),
     }),
   }),
   bankDetails: z.object({
@@ -41,6 +63,7 @@ const invoiceSchema = z.object({
     accountName: z.string(),
     accountNumber: z.string(),
   }).nullable(),
+  paystackEnabled: z.boolean().optional().default(false),
 });
 
 export default async function InvoicePage({ params }: { params: Promise<{ token: string }> }) {
@@ -57,7 +80,7 @@ export default async function InvoicePage({ params }: { params: Promise<{ token:
   const parsed = invoiceSchema.safeParse(await response.json());
   if (!parsed.success) throw new Error('Invoice response was invalid.');
 
-  const { order, bankDetails } = parsed.data;
+  const { order, bankDetails, paystackEnabled } = parsed.data;
   const { payment } = order;
   const expiresAt = order.expiresAt ? new Date(order.expiresAt) : null;
   const paymentWindowOpen = expiresAt !== null && expiresAt > new Date()
@@ -103,11 +126,11 @@ export default async function InvoicePage({ params }: { params: Promise<{ token:
             <dd>{formatNairaFromKobo(itemSubtotal)}</dd>
           </div>
           <div className="flex justify-between gap-4 text-stone-600">
-            <dt>{order.deliveryMethod === 'door_delivery' ? 'Door delivery' : 'Free pickup'}</dt>
+            <dt>{order.deliveryMethod === 'door_delivery' ? 'Door delivery' : 'Pickup'}</dt>
             <dd>{formatNairaFromKobo(order.deliveryFee)}</dd>
           </div>
           <div className="flex justify-between gap-4 border-t border-stone-200 pt-3 text-base font-semibold text-stone-900">
-            <dt>Total payable</dt>
+            <dt>{payment.method === 'demo' ? 'Demo total (not payable)' : 'Total payable'}</dt>
             <dd>{formatNairaFromKobo(order.total)}</dd>
           </div>
         </dl>
@@ -117,40 +140,93 @@ export default async function InvoicePage({ params }: { params: Promise<{ token:
             <p className="mt-1 whitespace-pre-line text-stone-600">{order.deliveryAddress}</p>
           </div>
         ) : null}
+        {order.deliveryMethod === 'door_delivery'
+          && order.status !== 'cancelled'
+          && order.status !== 'expired'
+          && order.estimatedDeliveryMinBusinessDays !== null
+          && order.estimatedDeliveryMaxBusinessDays !== null ? (
+            <p className="mt-4 border-t border-stone-100 pt-4 text-sm text-stone-600">
+              {payment.status === 'confirmed' ? 'Estimated delivery' : 'If payment is confirmed today, estimated delivery'}:
+              {' '}{order.estimatedDeliveryStartDate && order.estimatedDeliveryEndDate
+                ? formatDeliveryCalendarRange(
+                  order.estimatedDeliveryStartDate,
+                  order.estimatedDeliveryEndDate,
+                )
+                : 'calendar dates will be updated'}
+              {' '}({formatDeliveryEstimate({
+                minBusinessDays: order.estimatedDeliveryMinBusinessDays,
+                maxBusinessDays: order.estimatedDeliveryMaxBusinessDays,
+              })} after payment confirmation). Weekends are excluded; Nigerian public holidays may affect arrival.
+            </p>
+          ) : null}
+        {order.pickupLocationSnapshot ? (
+          <div className="mt-5 border-t border-stone-100 pt-4 text-sm">
+            <p className="font-medium text-stone-900">{order.pickupLocationSnapshot.name}</p>
+            <p className="mt-1 whitespace-pre-line text-stone-600">{order.pickupLocationSnapshot.address}</p>
+            <p className="mt-1 text-stone-600">{order.pickupLocationSnapshot.phone}</p>
+            {order.pickupLocationSnapshot.email ? <p className="mt-1 text-stone-600">{order.pickupLocationSnapshot.email}</p> : null}
+            <p className="mt-1 whitespace-pre-line text-stone-600">{order.pickupLocationSnapshot.openingHours}</p>
+            {order.pickupLocationSnapshot.instructions ? (
+              <p className="mt-2 whitespace-pre-line text-stone-600">{order.pickupLocationSnapshot.instructions}</p>
+            ) : null}
+          </div>
+        ) : null}
       </section>
 
-      <section className="mt-6 rounded-3xl border border-stone-200 bg-white p-6">
-        <h2 className="text-xl font-semibold text-stone-900">Manual bank transfer</h2>
-        {paymentWindowOpen ? (
-          <>
-            <p className="mt-2 text-sm leading-6 text-stone-600">
-              Transfer the exact total and include the payment reference. DEGEMS will verify the credit before confirming payment.
-            </p>
-            {bankDetails ? (
-              <dl className="mt-5 grid gap-4 rounded-2xl bg-stone-50 p-4 text-sm sm:grid-cols-2">
-                <div><dt className="text-stone-500">Bank</dt><dd className="mt-1 font-medium text-stone-900">{bankDetails.bankName}</dd></div>
-                <div><dt className="text-stone-500">Account name</dt><dd className="mt-1 font-medium text-stone-900">{bankDetails.accountName}</dd></div>
-                <div><dt className="text-stone-500">Account number</dt><dd className="mt-1 font-medium text-stone-900">{bankDetails.accountNumber}</dd></div>
-                <div><dt className="text-stone-500">Payment reference</dt><dd className="mt-1 font-medium text-stone-900">{payment.reference}</dd></div>
-              </dl>
-            ) : (
-              <p role="status" className="mt-4 rounded-2xl bg-amber-50 p-4 text-sm text-amber-900">
-                Bank transfer instructions are temporarily unavailable. Do not transfer until DEGEMS support confirms the account details.
-              </p>
-            )}
-            <p className="mt-4 text-sm text-stone-600">
-              Payment window ends {expiresAt?.toLocaleString('en-NG')}. Reserved items are released after expiry.
-            </p>
-            <TransferReportForm token={token} disabled={!bankDetails || payment.status !== 'pending'} />
-          </>
-        ) : (
-          <p role="status" className="mt-2 text-sm leading-6 text-stone-600">
-            {payment.status === 'confirmed'
-              ? 'Payment was verified by DEGEMS.'
-              : 'This payment window is closed. Contact DEGEMS support before making a transfer.'}
+      {payment.method === 'demo' ? (
+        <section className="mt-6 rounded-3xl border border-amber-200 bg-amber-50 p-6">
+          <h2 className="text-xl font-semibold text-stone-900">Demo order — no payment</h2>
+          <p className="mt-2 text-sm leading-6 text-stone-700">
+            This order exists only in the isolated demo environment. No money is due or collected, and payment reports are disabled.
           </p>
-        )}
-      </section>
+        </section>
+      ) : payment.method === 'paystack' ? (
+        <section className="mt-6 rounded-3xl border border-stone-200 bg-white p-6">
+          <h2 className="text-xl font-semibold text-stone-900">Paystack bank transfer</h2>
+          <p className="mt-2 text-sm text-stone-600">Pay only the exact invoice total of {formatNairaFromKobo(order.total)}.</p>
+          <PaystackInvoicePayment
+            token={token}
+            enabled={paystackEnabled}
+            paymentStatus={payment.status}
+            attemptStatus={payment.attempts[0]?.status ?? null}
+            authorizationUrl={payment.attempts[0]?.authorizationUrl ?? null}
+            paymentWindowOpen={paymentWindowOpen}
+          />
+        </section>
+      ) : (
+        <section className="mt-6 rounded-3xl border border-stone-200 bg-white p-6">
+          <h2 className="text-xl font-semibold text-stone-900">Manual bank transfer</h2>
+          {paymentWindowOpen ? (
+            <>
+              <p className="mt-2 text-sm leading-6 text-stone-600">
+                Transfer the exact total and include the payment reference. DEGEMS will verify the credit before confirming payment.
+              </p>
+              {bankDetails ? (
+                <dl className="mt-5 grid gap-4 rounded-2xl bg-stone-50 p-4 text-sm sm:grid-cols-2">
+                  <div><dt className="text-stone-500">Bank</dt><dd className="mt-1 font-medium text-stone-900">{bankDetails.bankName}</dd></div>
+                  <div><dt className="text-stone-500">Account name</dt><dd className="mt-1 font-medium text-stone-900">{bankDetails.accountName}</dd></div>
+                  <div><dt className="text-stone-500">Account number</dt><dd className="mt-1 font-medium text-stone-900">{bankDetails.accountNumber}</dd></div>
+                  <div><dt className="text-stone-500">Payment reference</dt><dd className="mt-1 font-medium text-stone-900">{payment.reference}</dd></div>
+                </dl>
+              ) : (
+                <p role="status" className="mt-4 rounded-2xl bg-amber-50 p-4 text-sm text-amber-900">
+                  Bank transfer instructions are temporarily unavailable. Do not transfer until DEGEMS support confirms the account details.
+                </p>
+              )}
+              <p className="mt-4 text-sm text-stone-600">
+                Payment window ends {expiresAt?.toLocaleString('en-NG')}. Reserved items are released after expiry.
+              </p>
+              <TransferReportForm token={token} disabled={!bankDetails || payment.status !== 'pending'} />
+            </>
+          ) : (
+            <p role="status" className="mt-2 text-sm leading-6 text-stone-600">
+              {payment.status === 'confirmed'
+                ? 'Payment was verified by DEGEMS.'
+                : 'This payment window is closed. Contact DEGEMS support before making a transfer.'}
+            </p>
+          )}
+        </section>
+      )}
     </main>
   );
 }

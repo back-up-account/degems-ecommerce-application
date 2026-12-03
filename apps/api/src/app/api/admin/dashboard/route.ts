@@ -5,6 +5,7 @@ import { getAdminDashboardData } from '@api/lib/admin-dashboard-data';
 import { getStaffRoleLabel, isStaffRole } from '@api/lib/admin-permissions';
 import { instrumentHttpHandler } from '@api/lib/http-metrics';
 import { prisma } from '@api/lib/prisma';
+import { isDemoEnvironment } from '@api/lib/demo-environment';
 
 async function getDashboard() {
   const session = await getServerSession(authConfig);
@@ -19,6 +20,7 @@ async function getDashboard() {
     where: { id: session.user.id },
     select: {
       role: true,
+      isDemo: true,
       mfaEnabledAt: true,
       disabledAt: true,
       staffSetupRequired: true,
@@ -42,7 +44,14 @@ async function getDashboard() {
     });
   }
 
-  if (user.staffSetupRequired || !user.mfaEnabledAt) {
+  const demoAdminSession = user.role === 'DEMO_ADMIN' && user.isDemo && isDemoEnvironment();
+  if (user.role === 'DEMO_ADMIN' && !demoAdminSession) {
+    return NextResponse.json({ message: 'You do not have access to store administration.' }, {
+      status: 403,
+      headers: { 'Cache-Control': 'no-store' },
+    });
+  }
+  if (user.staffSetupRequired || (!user.mfaEnabledAt && !demoAdminSession)) {
     return NextResponse.json({ message: 'Staff setup is required before accessing administration.' }, {
       status: 403,
       headers: { 'Cache-Control': 'no-store' },

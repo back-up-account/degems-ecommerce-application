@@ -11,6 +11,7 @@ if (backendUrl.username || backendUrl.password || backendUrl.pathname !== '/'
 }
 
 const nextConfig: NextConfig = {
+  allowedDevOrigins: ['127.0.0.1'],
   output: 'standalone',
   outputFileTracingRoot: repositoryRoot,
   turbopack: {

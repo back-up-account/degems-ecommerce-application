@@ -1,13 +1,15 @@
 import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
 import { AccountSignIn } from '@/components/account-sign-in';
+import { accountReturnPathSchema } from '@api/lib/account-validation';
 
 export default async function AccountPage({
   searchParams,
 }: {
   searchParams: Promise<{ callbackUrl?: string }>;
 }) {
-  const { callbackUrl } = await searchParams;
+  const { callbackUrl: candidateCallbackUrl } = await searchParams;
+  const callbackUrl = accountReturnPathSchema.safeParse(candidateCallbackUrl).data;
   const signupHref = callbackUrl
     ? `/account/signup?callbackUrl=${encodeURIComponent(callbackUrl)}`
     : '/account/signup';
@@ -22,8 +24,14 @@ export default async function AccountPage({
 
         <AccountSignIn
           callbackUrl={callbackUrl}
-          googleEnabled={Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET)}
+          googleEnabled={process.env.DEMO_MODE !== 'true'
+            && Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET)}
+          demoAccessEnabled={process.env.DEMO_MODE === 'true'}
         />
+
+        <Link href="/account/orders" className="mt-4 inline-flex text-sm font-medium text-stone-600 underline">
+          View my orders
+        </Link>
 
         <div className="mt-7 border-t border-stone-200 pt-5 text-center">
           <p className="text-sm text-stone-600">New to DEGEMS?</p>

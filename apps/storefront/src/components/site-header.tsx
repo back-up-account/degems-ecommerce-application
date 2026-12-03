@@ -2,12 +2,15 @@
 
 import Link from 'next/link';
 import { Search, ShoppingBag, User2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { departments } from '@api/lib/departments';
-import { CART_UPDATED_EVENT } from '@api/lib/cart-events';
+import { CART_OPEN_EVENT, CART_UPDATED_EVENT } from '@api/lib/cart-events';
+import { CartDrawer } from '@/components/cart-drawer';
 
 export function SiteHeader() {
   const [cartCount, setCartCount] = useState<number | null>(null);
+  const [cartOpen, setCartOpen] = useState(false);
+  const closeCart = useCallback(() => setCartOpen(false), []);
 
   useEffect(() => {
     let active = true;
@@ -18,6 +21,10 @@ export function SiteHeader() {
         changedLocally = true;
         setCartCount(event.detail);
       }
+    }
+
+    function handleCartOpen() {
+      setCartOpen(true);
     }
 
     async function loadCartCount() {
@@ -40,85 +47,104 @@ export function SiteHeader() {
     }
 
     window.addEventListener(CART_UPDATED_EVENT, handleCartUpdate);
+    window.addEventListener(CART_OPEN_EVENT, handleCartOpen);
     void loadCartCount();
 
     return () => {
       active = false;
       window.removeEventListener(CART_UPDATED_EVENT, handleCartUpdate);
+      window.removeEventListener(CART_OPEN_EVENT, handleCartOpen);
     };
   }, []);
 
   return (
-    <header className="sticky top-0 z-50 border-b border-stone-200 bg-stone-50">
-      <div className="border-b border-stone-200">
-        <p className="mx-auto max-w-[88rem] px-4 py-2 text-center text-[9px] font-medium uppercase tracking-[0.2em] text-stone-600 sm:px-6 sm:text-[10px] lg:px-10">
-          Everyday Living. Made Better.
-        </p>
-      </div>
-      <div className="mx-auto flex min-h-[4.5rem] max-w-[88rem] items-center justify-between gap-4 px-4 py-3 sm:px-6 lg:px-10">
-        <Link href="/" aria-label="DEGEMS home" className="flex min-w-0 shrink-0 items-center gap-3">
-          <span className="storefront-editorial-heading text-2xl tracking-[-0.06em] text-stone-900 sm:text-3xl">DEGEMS.</span>
-          <span className="hidden max-w-36 text-[10px] leading-4 text-stone-600 md:block">
-            Considered goods for everyday living.
-          </span>
-        </Link>
+    <>
+      <header className="sticky top-0 z-50 border-b border-stone-200 bg-white/95 backdrop-blur">
+        <div className="hidden border-b border-stone-200 bg-stone-50 sm:block">
+          <p className="mx-auto max-w-[88rem] px-4 py-1.5 text-center text-xs font-medium text-stone-700 sm:px-6 lg:px-10">
+            Everyday Living. Made Better.
+          </p>
+        </div>
+        <div className="mx-auto flex min-h-16 max-w-[88rem] items-center justify-between gap-3 px-4 py-2 sm:gap-5 sm:px-6 lg:px-10">
+          <Link href="/" aria-label="DEGEMS home" className="flex min-w-0 shrink-0 items-center gap-3">
+            <span className="text-2xl font-semibold tracking-[-0.06em] text-stone-900 sm:text-3xl">DEGEMS</span>
+          </Link>
 
-        <nav aria-label="Main navigation" className="hidden items-center gap-5 text-[10px] font-medium uppercase tracking-[0.16em] text-stone-700 xl:flex 2xl:gap-7">
-          <Link href="/products" className="px-1 py-2 transition-colors hover:text-stone-900">Shop</Link>
-          {departments.map((department) => (
-            <Link
-              key={department.slug}
-              href={`/products?category=${department.slug}`}
-              className="px-1 py-2 transition-colors hover:text-stone-900"
+          <nav aria-label="Main navigation" className="hidden items-center gap-4 text-sm font-medium text-stone-700 xl:flex 2xl:gap-6">
+            <Link href="/products" className="px-1 py-2 transition-colors hover:text-degems-brand">Shop</Link>
+            {departments.map((department) => (
+              <Link
+                key={department.slug}
+                href={`/products?category=${department.slug}`}
+                className="px-1 py-2 transition-colors hover:text-degems-brand"
+              >
+                {department.name}
+              </Link>
+            ))}
+          </nav>
+
+          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+            <form
+              action="/products"
+              role="search"
+              className="hidden min-h-11 items-center gap-2 rounded-full border border-stone-200 bg-stone-50 px-4 transition-colors focus-within:border-degems-brand focus-within:bg-white sm:flex sm:w-40 md:w-52"
             >
-              {department.name}
+              <label className="sr-only" htmlFor="header-product-search">Search products</label>
+              <input
+                id="header-product-search"
+                name="q"
+                type="search"
+                placeholder="Search products"
+                className="min-w-0 w-full border-0 bg-transparent p-0 text-sm text-stone-900 placeholder:text-stone-500 focus-visible:outline-none"
+              />
+              <button type="submit" aria-label="Submit product search" className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-stone-600 transition-colors hover:text-degems-brand">
+                <Search className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </form>
+            <Link
+              href="/products"
+              aria-label="Search products"
+              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full border border-stone-200 bg-white text-stone-700 transition-colors hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700 sm:hidden"
+            >
+              <Search className="h-4 w-4" aria-hidden="true" />
             </Link>
-          ))}
+            <Link
+              href="/account"
+              aria-label="Account"
+              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full border border-stone-200 text-stone-700 transition-colors hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700"
+            >
+              <User2 className="h-4 w-4" aria-hidden="true" />
+            </Link>
+            <button
+              type="button"
+              aria-label={cartCount === null ? 'Open cart' : `Open cart, ${cartCount} ${cartCount === 1 ? 'item' : 'items'}`}
+              onClick={() => setCartOpen(true)}
+              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full border border-blue-200 bg-blue-50 px-2.5 text-blue-700 transition-colors hover:border-blue-300 hover:bg-blue-100"
+            >
+              <ShoppingBag className="h-4 w-4" aria-hidden="true" />
+              {cartCount !== null ? <span className="ml-1 text-[10px]">{cartCount}</span> : null}
+            </button>
+          </div>
+        </div>
+
+        <nav aria-label="Shop by department" className="storefront-mobile-nav overflow-x-auto border-t border-stone-200 bg-white xl:hidden">
+          <div className="mx-auto flex w-max min-w-full max-w-[88rem] items-center gap-1 px-4 py-1.5 sm:px-6 lg:px-10">
+            <Link href="/products" className="shrink-0 px-3 py-2 text-xs font-semibold text-stone-900">
+              Shop all
+            </Link>
+            {departments.map((department) => (
+              <Link
+                key={department.slug}
+                href={`/products?category=${department.slug}`}
+                className="shrink-0 px-3 py-2 text-xs font-medium text-stone-600 transition-colors hover:text-degems-brand"
+              >
+                {department.name}
+              </Link>
+            ))}
+          </div>
         </nav>
-
-        <div className="flex shrink-0 items-center gap-2 sm:gap-3">
-          <Link
-            href="/products"
-            aria-label="Search products"
-            className="inline-flex min-h-10 items-center gap-2 border border-stone-200 px-3 text-[10px] font-medium uppercase tracking-[0.1em] text-stone-700 transition-colors hover:border-stone-400 hover:text-stone-900"
-          >
-            <Search className="h-4 w-4" aria-hidden="true" />
-            <span className="hidden sm:inline">Search</span>
-          </Link>
-          <Link
-            href="/account"
-            aria-label="Account"
-            className="hidden min-h-10 min-w-10 items-center justify-center text-stone-700 transition-colors hover:text-stone-900 sm:inline-flex"
-          >
-            <User2 className="h-4 w-4" aria-hidden="true" />
-          </Link>
-          <Link
-            href="/cart"
-            aria-label={cartCount === null ? 'Open cart' : `Open cart, ${cartCount} ${cartCount === 1 ? 'item' : 'items'}`}
-            className="inline-flex min-h-10 min-w-10 items-center justify-center border border-stone-200 px-2.5 text-stone-900 transition-colors hover:border-stone-400"
-          >
-            <ShoppingBag className="h-4 w-4" aria-hidden="true" />
-            {cartCount !== null ? <span className="ml-1 text-[10px]">{cartCount}</span> : null}
-          </Link>
-        </div>
-      </div>
-
-      <nav aria-label="Shop by department" className="storefront-mobile-nav overflow-x-auto border-t border-stone-200 bg-stone-50 xl:hidden">
-        <div className="mx-auto flex w-max min-w-full max-w-[88rem] items-center gap-1 px-4 py-1.5 sm:px-6 lg:px-10">
-          <Link href="/products" className="shrink-0 px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-stone-900">
-            Shop all
-          </Link>
-          {departments.map((department) => (
-            <Link
-              key={department.slug}
-              href={`/products?category=${department.slug}`}
-              className="shrink-0 px-3 py-2 text-[10px] font-medium uppercase tracking-[0.1em] text-stone-600 transition-colors hover:text-stone-900"
-            >
-              {department.name}
-            </Link>
-          ))}
-        </div>
-      </nav>
-    </header>
+      </header>
+      <CartDrawer open={cartOpen} onClose={closeCart} />
+    </>
   );
 }

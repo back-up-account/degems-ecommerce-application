@@ -66,6 +66,7 @@ export async function registerCustomer(input: AccountRegistrationInput) {
         eventType: 'account_verification',
         recipient: input.email,
         token: rawToken,
+        ...(input.callbackUrl ? { callbackUrl: input.callbackUrl } : {}),
       });
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   } catch (error) {

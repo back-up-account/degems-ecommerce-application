@@ -20,6 +20,6 @@
   <rect x="337" y="518" width="126" height="82" rx="18" fill="#44403C"/>
   <circle cx="400" cy="559" r="19" fill="#D4A45E"/>
   <rect x="202" y="647" width="396" height="62" rx="31" fill="#F7FCFA" fill-opacity=".82"/>
-  <text x="400" y="686" text-anchor="middle" fill="#425E54" font-family="Arial,sans-serif" font-size="21" font-weight="700" letter-spacing="5">HOME APPLIANCES</text>
+  <text x="400" y="686" text-anchor="middle" fill="#425E54" font-family="Arial,sans-serif" font-size="17" font-weight="700" letter-spacing="3">HOME &amp; OFFICE ESSENTIALS</text>
   <text x="44" y="754" fill="#425E54" font-family="Arial,sans-serif" font-size="16" font-weight="700" letter-spacing="4">PREVIEW IMAGE</text>
 </svg>

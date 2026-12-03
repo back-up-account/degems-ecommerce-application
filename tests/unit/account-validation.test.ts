@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   accountEmailSchema,
+  accountReturnPathSchema,
   accountRegistrationSchema,
   accountCompletionInputSchema,
   passwordResetSchema,
@@ -45,5 +46,13 @@ describe('account input validation', () => {
       password: 'a-long-test-password',
       confirmPassword: 'a-long-test-password',
     }).success).toBe(true);
+  });
+
+  it('accepts only same-origin local checkout return paths', () => {
+    expect(accountReturnPathSchema.safeParse('/checkout').success).toBe(true);
+    expect(accountReturnPathSchema.safeParse('/checkout?continue=1').success).toBe(true);
+    expect(accountReturnPathSchema.safeParse('https://attacker.example').success).toBe(false);
+    expect(accountReturnPathSchema.safeParse('//attacker.example').success).toBe(false);
+    expect(accountReturnPathSchema.safeParse('/\\attacker.example').success).toBe(false);
   });
 });

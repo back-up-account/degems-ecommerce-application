@@ -2,8 +2,9 @@ import { Prisma } from '@prisma/client';
 import { enqueueOrderNotification } from '@api/lib/notifications';
 import { recordOrderStatus, recordPaymentStatus, recordReservationEvent } from '@api/lib/metrics';
 import { prisma } from '@api/lib/prisma';
+import { isDemoEnvironment } from '@api/lib/demo-environment';
 
-const cancellableStatuses = ['pending_payment', 'payment_under_review', 'confirmed', 'processing', 'ready_for_dispatch'];
+const cancellableStatuses = ['pending_payment', 'payment_under_review', 'confirmed', 'processing', 'ready_for_dispatch', 'expired'];
 
 export class OrderCancellationError extends Error {
   constructor(message: string, readonly status: number) {
@@ -24,20 +25,25 @@ export async function cancelOrder(orderId: string, reason: string, adminId: stri
       return {
         status: order.status,
         paymentStatus: order.payment?.status ?? null,
+        paymentMethod: order.payment?.method ?? null,
         alreadyCancelled: true,
       };
     }
     if (!cancellableStatuses.includes(order.status)) {
       throw new OrderCancellationError('Orders cannot be cancelled after dispatch or completion.', 409);
     }
-    if (!order.payment || !['pending', 'under_review', 'confirmed'].includes(order.payment.status)) {
+    if (!order.payment
+      || !['pending', 'under_review', 'confirmed', 'reconciliation_required'].includes(order.payment.status)) {
       throw new OrderCancellationError('The payment state does not allow cancellation. Resolve the order manually.', 409);
     }
     if (order.items.length > 0 && order.reservations.length !== order.items.length) {
       throw new OrderCancellationError('Inventory reservations are incomplete. Resolve stock manually before cancelling.', 409);
     }
 
-    const paymentStatus = order.payment.status === 'confirmed' ? 'refund_pending' : 'cancelled';
+    const paymentStatus = order.payment.status === 'confirmed'
+      || (order.payment.method === 'paystack' && order.payment.status === 'reconciliation_required')
+      ? 'refund_pending'
+      : 'cancelled';
     const updatedOrder = await transaction.order.updateMany({
       where: { id: order.id, status: order.status },
       data: { status: 'cancelled', cancellationReason: reason, cancelledAt: new Date() },
@@ -107,11 +113,16 @@ export async function cancelOrder(orderId: string, reason: string, adminId: stri
       });
     }
 
-    return { status: 'cancelled', paymentStatus, alreadyCancelled: false };
+    return {
+      status: 'cancelled',
+      paymentStatus,
+      paymentMethod: order.payment.method,
+      alreadyCancelled: false,
+    };
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   if (!result.alreadyCancelled) {
     recordOrderStatus('cancelled');
-    recordPaymentStatus(result.paymentStatus ?? 'cancelled', 'bank_transfer');
+    recordPaymentStatus(result.paymentStatus ?? 'cancelled', result.paymentMethod ?? 'bank_transfer');
     recordReservationEvent('released', releasedReservationCount);
   }
   return result;
@@ -128,8 +139,24 @@ export async function recordOrderRefund(orderId: string, refundReference: string
     if (order.status !== 'cancelled') {
       throw new OrderCancellationError('Only a cancelled order can be refunded.', 409);
     }
-    if (order.payment.status === 'refunded' && order.payment.refundReference === refundReference) {
-      return { status: 'refunded', alreadyRefunded: true };
+    const simulatedDemoRefund = order.payment.method === 'demo';
+    if (simulatedDemoRefund
+      && (!isDemoEnvironment() || process.env.DEMO_CHECKOUT_ENABLED !== 'true')) {
+      throw new OrderCancellationError('Demo refunds are unavailable outside the enabled demo sandbox.', 403);
+    }
+    if (!simulatedDemoRefund && order.payment.method !== 'bank_transfer') {
+      throw new OrderCancellationError('Provider payments must be refunded through their payment provider.', 409);
+    }
+    const finalRefundReference = simulatedDemoRefund
+      ? `DEMO-REF-${order.id.slice(0, 8).toUpperCase()}`
+      : refundReference;
+    if (order.payment.status === 'refunded' && order.payment.refundReference === finalRefundReference) {
+      return {
+        status: 'refunded',
+        alreadyRefunded: true,
+        refundReference: finalRefundReference,
+        paymentMethod: order.payment.method,
+      };
     }
     if (order.payment.status !== 'refund_pending') {
       throw new OrderCancellationError('This order is not awaiting a refund.', 409);
@@ -138,7 +165,7 @@ export async function recordOrderRefund(orderId: string, refundReference: string
     const now = new Date();
     const updated = await transaction.payment.updateMany({
       where: { id: order.payment.id, status: 'refund_pending' },
-      data: { status: 'refunded', refundReference, refundedAt: now, refundedById: adminId },
+      data: { status: 'refunded', refundReference: finalRefundReference, refundedAt: now, refundedById: adminId },
     });
     if (updated.count !== 1) {
       throw new OrderCancellationError('Refund status changed at the same time. Reload and try again.', 409);
@@ -147,17 +174,22 @@ export async function recordOrderRefund(orderId: string, refundReference: string
     await transaction.auditLog.create({
       data: {
         actorId: adminId,
-        action: 'order.refund.recorded',
+        action: simulatedDemoRefund ? 'demo.order.refund.simulated' : 'order.refund.recorded',
         entityType: 'Order',
         entityId: order.id,
         details: {
           paymentId: order.payment.id,
-          refundReference,
+          refundReference: finalRefundReference,
           amountKobo: order.payment.amount,
+          ...(simulatedDemoRefund ? { simulated: true } : {}),
         },
       },
     });
-    const notificationDetails = { refundReference, amountKobo: order.payment.amount };
+    const notificationDetails = {
+      refundReference: finalRefundReference,
+      amountKobo: order.payment.amount,
+      ...(simulatedDemoRefund ? { simulated: true } : {}),
+    };
     await enqueueOrderNotification(transaction, {
       orderId: order.id,
       eventType: 'order_refunded',
@@ -174,8 +206,13 @@ export async function recordOrderRefund(orderId: string, refundReference: string
       });
     }
 
-    return { status: 'refunded', alreadyRefunded: false };
+    return {
+      status: 'refunded',
+      alreadyRefunded: false,
+      refundReference: finalRefundReference,
+      paymentMethod: order.payment.method,
+    };
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
-  if (!result.alreadyRefunded) recordPaymentStatus('refunded', 'bank_transfer');
+  if (!result.alreadyRefunded) recordPaymentStatus('refunded', result.paymentMethod ?? 'bank_transfer');
   return result;
 }

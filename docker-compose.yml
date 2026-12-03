@@ -55,6 +55,34 @@ services:
         max-size: 10m
         max-file: "5"
 
+  dispatch:
+    build:
+      context: .
+      dockerfile: Dockerfile.ui
+      args:
+        APP_NAME: dispatch
+        BACKEND_API_URL: https://${API_DOMAIN:?Set API_DOMAIN to the backend API hostname}
+    restart: unless-stopped
+    environment:
+      BACKEND_API_URL: https://${API_DOMAIN:?Set API_DOMAIN to the backend API hostname}
+      HOSTNAME: 0.0.0.0
+      PORT: 3000
+    expose:
+      - "3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/healthz').then((response) => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+    mem_limit: 512m
+    cpus: 1.0
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"
+
   api:
     build:
       context: .
@@ -95,6 +123,8 @@ services:
         condition: service_healthy
       admin:
         condition: service_healthy
+      dispatch:
+        condition: service_started
     ports:
       - "80:80"
       - "443:443"
@@ -103,6 +133,7 @@ services:
       API_DOMAIN: ${API_DOMAIN:?Set API_DOMAIN to the backend API hostname}
       STOREFRONT_DOMAIN: ${STOREFRONT_DOMAIN:?Set STOREFRONT_DOMAIN to the storefront hostname}
       ADMIN_DOMAIN: ${ADMIN_DOMAIN:?Set ADMIN_DOMAIN to the admin hostname}
+      DISPATCH_DOMAIN: ${DISPATCH_DOMAIN:-dispatch.degems.store}
     volumes:
       - ./deploy/nginx.conf.template:/etc/nginx/templates/default.conf.template:ro
       - ./deploy/certs:/etc/nginx/certs:ro

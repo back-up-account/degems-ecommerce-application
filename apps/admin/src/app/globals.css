@@ -6,27 +6,61 @@
   --color-foreground: var(--foreground);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
-  --color-stone-50: #f8f8f4;
-  --color-stone-100: #f1f2ec;
-  --color-stone-200: #e1e5da;
-  --color-stone-300: #cdd4c8;
-  --color-stone-400: #9ca99a;
-  --color-stone-500: #68776b;
-  --color-stone-600: #536355;
-  --color-stone-700: #3d4d41;
-  --color-stone-800: #293b30;
-  --color-stone-900: #173328;
-  --color-stone-950: #0e241b;
-  --color-brass-100: #f4eddd;
-  --color-brass-200: #e6d5ae;
-  --color-brass-500: #a8844e;
-  --color-brass-600: #876637;
+  --color-stone-50: #f8fafc;
+  --color-stone-100: #f1f5f9;
+  --color-stone-200: #e5e7eb;
+  --color-stone-300: #d1d5db;
+  --color-stone-400: #9ca3af;
+  --color-stone-500: #6b7280;
+  --color-stone-600: #6b7280;
+  --color-stone-700: #4b5563;
+  --color-stone-800: #1f2937;
+  --color-stone-900: #111827;
+  --color-stone-950: #0f172a;
+  --color-brass-100: #eaf2f8;
+  --color-brass-200: #c9dce9;
+  --color-brass-500: #0f4c81;
+  --color-brass-600: #0f4c81;
+  --color-blue-50: #eff6fb;
+  --color-blue-100: #dbeaf4;
+  --color-blue-200: #bfd9e9;
+  --color-blue-300: #93bdd8;
+  --color-blue-400: #5e9abd;
+  --color-blue-500: #286d9c;
+  --color-blue-600: #0f4c81;
+  --color-blue-700: #173f5f;
+  --color-blue-800: #12344f;
+  --color-blue-900: #0c263c;
+  --color-blue-950: #071927;
+  --color-emerald-50: #e8f7f2;
+  --color-emerald-200: #a3e5d2;
+  --color-emerald-700: #00845f;
+  --color-emerald-800: #006b50;
+  --color-emerald-900: #00553f;
+  --color-amber-50: #fff7e8;
+  --color-amber-200: #ffd98a;
+  --color-amber-500: #ffb020;
+  --color-amber-700: #7a4a00;
+  --color-amber-800: #653d00;
+  --color-amber-900: #4e3000;
+  --color-red-50: #fef2f2;
+  --color-red-200: #fecaca;
+  --color-red-600: #d14343;
+  --color-red-700: #b83232;
+  --color-red-900: #7f1d1d;
 }
 
 @layer base {
   :root {
-    --background: #f8f8f4;
-    --foreground: #172b21;
+    --background: #f8fafc;
+    --foreground: #111827;
+    --admin-primary: #0f4c81;
+    --admin-navigation: #173f5f;
+    --admin-success: #00a878;
+    --admin-warning: #ffb020;
+    --admin-danger: #d14343;
+    --admin-border: #e5e7eb;
+    --admin-secondary-text: #6b7280;
   }
 
   html {
@@ -62,7 +96,224 @@
   }
 
   :focus-visible {
-    outline: 2px solid #a8844e;
+    outline: 2px solid var(--admin-primary);
     outline-offset: 3px;
+  }
+}
+
+.admin-shell main :is(button.bg-stone-900, a.bg-stone-900) {
+  border-color: var(--admin-primary);
+  background-color: var(--admin-primary);
+  color: #ffffff;
+  transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.admin-shell main :is(button.bg-stone-900, a.bg-stone-900):hover:not(:disabled) {
+  border-color: var(--admin-navigation);
+  background-color: var(--admin-navigation);
+}
+
+.admin-shell > header {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  border-color: var(--admin-border);
+  background-color: #ffffff;
+  box-shadow: 0 1px 2px rgb(15 23 42 / 5%);
+}
+
+.admin-shell > header > div {
+  display: flex;
+  min-height: 3.5rem;
+  max-width: none;
+  align-items: center;
+  gap: 1rem;
+  padding-block: 0.65rem;
+}
+
+.admin-shell > header p:first-child {
+  color: var(--admin-primary);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+}
+
+.admin-shell > header p:last-child {
+  border-left: 1px solid var(--admin-border);
+  padding-left: 1rem;
+  color: var(--admin-secondary-text);
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.admin-shell main > div:first-child > div > h1 {
+  font-size: 1.75rem;
+  line-height: 2.25rem;
+}
+
+.admin-shell main > div:first-child > div > p {
+  letter-spacing: 0.04em;
+}
+
+.admin-shell main nav[aria-label="Store administration sections"] {
+  border-color: var(--admin-navigation);
+  border-radius: 0.75rem;
+  background-color: var(--admin-navigation);
+  box-shadow: none;
+}
+
+.admin-shell main nav[aria-label="Store administration sections"] > div > button {
+  min-height: 2.5rem;
+  border-radius: 0.5rem;
+  padding: 0.625rem 0.75rem;
+  font-size: 0.8125rem;
+  transition: color 120ms ease, background-color 120ms ease;
+}
+
+.admin-shell main nav[aria-label="Store administration sections"] > p {
+  color: #d1d5db;
+}
+
+.admin-shell main nav[aria-label="Store administration sections"] > div > button[aria-current="page"] {
+  background-color: var(--admin-primary);
+  box-shadow: inset 3px 0 0 var(--admin-success);
+}
+
+.admin-shell main nav[aria-label="Store administration sections"] > div > button:not([aria-current="page"]):hover {
+  background-color: rgb(255 255 255 / 10%);
+  color: #ffffff;
+}
+
+.admin-shell main section[aria-label] > header {
+  border-radius: 0.75rem;
+  box-shadow: none;
+}
+
+.admin-shell main article {
+  border-color: var(--admin-border);
+  border-radius: 0.75rem;
+  background-color: #ffffff;
+}
+
+.admin-shell main .rounded-3xl {
+  border-radius: 0.75rem;
+}
+
+.admin-shell main .shadow-sm {
+  box-shadow: 0 1px 2px rgb(15 23 42 / 5%);
+}
+
+.admin-shell main table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.admin-shell main table thead {
+  background-color: #f8fafc;
+}
+
+.admin-shell main table th {
+  border-bottom: 1px solid var(--admin-border);
+  padding: 0.625rem 0.75rem;
+  color: var(--admin-secondary-text);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.035em;
+  white-space: nowrap;
+}
+
+.admin-shell main table td {
+  border-bottom: 1px solid var(--admin-border);
+  padding: 0.625rem 0.75rem;
+  vertical-align: middle;
+}
+
+.admin-shell main table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.admin-shell main table tbody tr:hover {
+  background-color: #f8fafc;
+}
+
+.admin-shell main input:not([type='hidden']):not([type='radio']):not([type='checkbox']),
+.admin-shell main select,
+.admin-shell main textarea {
+  border-color: var(--admin-border);
+  border-radius: 0.5rem;
+  background-color: #ffffff;
+  color: #111827;
+  font-size: 0.875rem;
+}
+
+.admin-shell main :is(input:not([type='hidden']):not([type='radio']):not([type='checkbox']), select, textarea):focus-visible {
+  border-color: var(--admin-primary);
+  outline: 2px solid var(--admin-primary);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 3px rgb(15 76 129 / 12%);
+}
+
+.admin-shell main button {
+  transition: color 120ms ease, background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.admin-loading-skeleton__title,
+.admin-loading-skeleton__nav,
+.admin-loading-skeleton__intro,
+.admin-loading-skeleton__panel {
+  border-radius: 0.625rem;
+  background-color: #e5e7eb;
+}
+
+.admin-loading-skeleton__title {
+  width: min(18rem, 60%);
+  height: 1.75rem;
+  margin-bottom: 1.5rem;
+}
+
+.admin-loading-skeleton__layout {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: minmax(0, 15rem) minmax(0, 1fr);
+}
+
+.admin-loading-skeleton__nav {
+  min-height: 18rem;
+}
+
+.admin-loading-skeleton__intro {
+  height: 6rem;
+  margin-bottom: 1rem;
+}
+
+.admin-loading-skeleton__panel {
+  min-height: 24rem;
+}
+
+@media (max-width: 767px) {
+  .admin-shell > header > div {
+    gap: 0.75rem;
+  }
+
+  .admin-shell > header p:last-child {
+    padding-left: 0.75rem;
+  }
+
+  .admin-loading-skeleton__layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .admin-loading-skeleton__nav {
+    min-height: 4rem;
+  }
+}
+
+@media (min-width: 1024px) {
+  .admin-shell main nav[aria-label="Store administration sections"] {
+    top: 4.5rem;
+    max-height: calc(100vh - 5.25rem);
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
 }

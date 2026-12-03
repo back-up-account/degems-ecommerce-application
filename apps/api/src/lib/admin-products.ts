@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 import { departments } from '@api/lib/departments';
 import { prisma } from '@api/lib/prisma';
 import { createProductSlug } from '@api/lib/product-slug';
+import { ensureProductCampaignPrices, PromotionPricingError } from '@api/lib/pricing';
 import type { ProductUpdateInput } from '@api/lib/product-validation';
 
 const MAX_STOCK = 1_000_000;
@@ -113,6 +114,15 @@ export async function updateProductDetails(productId: string, input: ProductUpda
         where: { id: { in: removedVariantIds }, productId },
         data: { active: false },
       });
+    }
+
+    try {
+      await ensureProductCampaignPrices(transaction, productId);
+    } catch (error) {
+      if (error instanceof PromotionPricingError) {
+        throw new AdminProductRequestError(error.message, 409);
+      }
+      throw error;
     }
 
     await transaction.auditLog.create({

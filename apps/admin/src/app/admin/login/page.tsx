@@ -17,7 +17,7 @@ export default function AdminLoginPage() {
         <h2 className="text-2xl font-semibold">Staff sign in</h2>
         <p className="mt-2 text-sm text-stone-600">Enter your email and password first. We’ll ask for your verification code next.</p>
         <div className="mt-6">
-          <AdminSignIn callbackUrl="/admin" />
+          <AdminSignIn callbackUrl="/admin" demoAccessEnabled={process.env.DEMO_MODE === 'true'} />
         </div>
         <p className="mt-5 border-t border-stone-200 pt-4 text-xs leading-5 text-stone-500">
           New staff continue to the required authenticator setup after verifying their credentials.

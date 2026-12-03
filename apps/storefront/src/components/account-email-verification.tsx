@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useState } from 'react';
 
-export function AccountEmailVerification({ token }: { token: string }) {
+export function AccountEmailVerification({ token, callbackUrl }: { token: string; callbackUrl?: string }) {
   const [message, setMessage] = useState('');
   const [created, setCreated] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -40,7 +40,12 @@ export function AccountEmailVerification({ token }: { token: string }) {
     !token ? <p role="status" className="text-sm text-red-600">This verification link is invalid or expired.</p> : created ? (
       <div className="space-y-4">
         <p role="status" aria-live="polite" className="text-sm text-stone-600">{message}</p>
-        <Link href="/account" className="inline-flex rounded-full border border-stone-300 px-5 py-3 text-sm font-medium">Continue to sign in</Link>
+        <Link
+          href={callbackUrl ? `/account?callbackUrl=${encodeURIComponent(callbackUrl)}` : '/account'}
+          className="inline-flex rounded-full border border-stone-300 px-5 py-3 text-sm font-medium"
+        >
+          Continue to sign in
+        </Link>
       </div>
     ) : (
       <form onSubmit={completeRegistration} className="space-y-4">

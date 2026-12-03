@@ -30,6 +30,7 @@ export type AdminProduct = Omit<EditableProduct, 'categorySlug'> & {
 export type AdminOrder = {
   id: string;
   status: string;
+  deliveryDeadlineAt: string | null;
   total: number;
   createdAt: string;
   customerName: string | null;
@@ -38,14 +39,40 @@ export type AdminOrder = {
   deliveryFee: number;
   deliveryZoneName: string | null;
   deliveryAddress: string | null;
+  estimatedDeliveryMinBusinessDays: number | null;
+  estimatedDeliveryMaxBusinessDays: number | null;
+  estimatedDeliveryStartDate: string | null;
+  estimatedDeliveryEndDate: string | null;
+  pickupLocationSnapshot: Omit<AdminPickupLocation, 'id' | 'latitude' | 'longitude' | 'active'> | null;
   dispatchProvider: string | null;
   dispatchReference: string | null;
   cancellationReason: string | null;
   payment: {
     status: string;
+    method?: string | null;
+    provider?: string | null;
+    amount?: number;
     reference?: string;
     bankTransferReference?: string | null;
     refundReference?: string | null;
+    attempts?: Array<{
+      reference: string;
+      providerTransactionId: string | null;
+      status: string;
+      amount: number;
+      receivedAmount: number | null;
+      receivedCurrency: string | null;
+      providerPaidAt: string | null;
+      lastVerifiedAt: string | null;
+    }>;
+    refunds?: Array<{
+      reference: string;
+      amount: number;
+      status: string;
+      providerStatus: string | null;
+      createdAt: string;
+      completedAt: string | null;
+    }>;
   } | null;
   items: Array<{
     id: string;
@@ -70,6 +97,29 @@ export type AdminDeliveryZone = {
   name: string;
   deliveryFee: number;
   active: boolean;
+  estimatedDeliveryEnabled: boolean;
+  estimatedDeliveryMinBusinessDays: number;
+  estimatedDeliveryMaxBusinessDays: number;
+};
+
+export type AdminPickupLocation = {
+  id: string;
+  name: string;
+  address: string;
+  phone: string;
+  email: string | null;
+  instructions: string | null;
+  openingHours: string;
+  latitude: number | null;
+  longitude: number | null;
+  active: boolean;
+};
+
+export type AdminShippingSettings = {
+  freeShippingEnabled: boolean;
+  pickupStationsEnabled: boolean;
+  freeShippingThreshold: number;
+  deliveryDeadlineDays: number;
 };
 
 export type AdminAuditEvent = {
@@ -87,6 +137,9 @@ export type AdminSectionId =
   | 'customers'
   | 'delivery'
   | 'notifications'
+  | 'fulfillment'
+  | 'campaigns'
+  | 'banners'
   | 'staff'
   | 'security'
   | 'audit';
@@ -96,8 +149,18 @@ export type AdminDashboardData = {
   orders: AdminOrder[];
   customers: AdminCustomer[];
   deliveryZones: AdminDeliveryZone[];
+  shippingSettings: AdminShippingSettings;
+  pickupLocations: AdminPickupLocation[];
   auditEvents: AdminAuditEvent[];
   permissions: Record<AdminSectionId, boolean>;
+  canManageCampaigns: boolean;
+  canPublishCampaigns: boolean;
+  canManageBanners: boolean;
+  canPublishBanners: boolean;
+  canManagePackaging: boolean;
+  canAssignPackaging: boolean;
+  canManageDispatch: boolean;
+  canUpdateRider: boolean;
   canManageCatalog: boolean;
   canAdjustInventory: boolean;
   canFulfill: boolean;
@@ -105,4 +168,6 @@ export type AdminDashboardData = {
   canManagePayments: boolean;
   canViewOrderValues: boolean;
   canViewDeliveryAddress: boolean;
+  canManageCustomers: boolean;
+  demoMode: boolean;
 };

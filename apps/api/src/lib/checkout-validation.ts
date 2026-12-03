@@ -17,6 +17,7 @@ const guestContactSchema = z.object({
 
 const pickupCheckoutSchema = guestContactSchema.extend({
   deliveryMethod: z.literal('pickup').default('pickup'),
+  pickupLocationId: z.string().uuid().optional(),
 }).transform((value) => ({
   ...value,
   deliveryMethod: 'pickup' as const,

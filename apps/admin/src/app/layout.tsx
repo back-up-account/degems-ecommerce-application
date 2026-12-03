@@ -20,8 +20,8 @@ export const metadata: Metadata = {
 export default function AdminLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
-      <body className="min-h-full bg-stone-50 text-stone-900">
-        <header className="border-b border-stone-200 bg-white">
+      <body className="admin-shell min-h-full bg-stone-50 text-stone-900">
+        <header className="border-b border-stone-200 bg-white shadow-sm">
           <div className="mx-auto max-w-7xl px-4 py-4 sm:px-6 lg:px-8">
             <p className="text-xs uppercase tracking-[0.24em] text-brass-600">DEGEMS</p>
             <p className="font-semibold">Store administration</p>

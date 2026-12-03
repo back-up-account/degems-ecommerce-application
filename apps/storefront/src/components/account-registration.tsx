@@ -9,7 +9,7 @@ import type { z } from 'zod';
 type RegistrationValues = z.input<typeof accountRegistrationSchema>;
 type RegistrationResult = z.output<typeof accountRegistrationSchema>;
 
-export function AccountRegistration() {
+export function AccountRegistration({ callbackUrl }: { callbackUrl?: string }) {
   const [message, setMessage] = useState('');
   const [isSubmitted, setIsSubmitted] = useState(false);
   const {
@@ -26,7 +26,7 @@ export function AccountRegistration() {
       const response = await fetch('/api/account/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(values),
+        body: JSON.stringify({ ...values, ...(callbackUrl ? { callbackUrl } : {}) }),
       });
       const result = (await response.json()) as { message?: string };
       setMessage(result.message ?? 'If this address can be registered, verification instructions will be sent by email. Links expire after 30 minutes.');

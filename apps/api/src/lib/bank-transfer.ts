@@ -12,6 +12,8 @@ export class BankTransferConfigError extends Error {
 }
 
 export function getBankTransferDetails(): BankTransferDetails | null {
+  if (process.env.DEMO_MODE === 'true') return null;
+
   const bankName = process.env.DEGEMS_BANK_NAME?.trim() ?? '';
   const accountName = process.env.DEGEMS_BANK_ACCOUNT_NAME?.trim() ?? '';
   const accountNumber = process.env.DEGEMS_BANK_ACCOUNT_NUMBER?.trim() ?? '';

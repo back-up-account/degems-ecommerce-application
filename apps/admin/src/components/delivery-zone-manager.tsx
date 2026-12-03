@@ -4,11 +4,22 @@ import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
 import type { AdminDeliveryZone } from '@api/lib/admin-dashboard-types';
 
-export function DeliveryZoneManager({ zones }: { zones: AdminDeliveryZone[] }) {
+export function DeliveryZoneManager({
+  zones,
+  demoMode = false,
+}: {
+  zones: AdminDeliveryZone[];
+  demoMode?: boolean;
+}) {
   const router = useRouter();
   const [name, setName] = useState('');
   const [deliveryFee, setDeliveryFee] = useState('');
   const [fees, setFees] = useState<Record<string, string>>({});
+  const [estimates, setEstimates] = useState<Record<string, {
+    enabled: boolean;
+    minBusinessDays: string;
+    maxBusinessDays: string;
+  }>>({});
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -65,6 +76,31 @@ export function DeliveryZoneManager({ zones }: { zones: AdminDeliveryZone[] }) {
     }
   }
 
+  async function deleteZone(zone: AdminDeliveryZone) {
+    if (!demoMode) return;
+    if (!window.confirm(`Permanently delete demo delivery area "${zone.name}"? This cannot be undone.`)) return;
+    setBusy(true);
+    setMessage('');
+    try {
+      const response = await fetch('/api/admin/delivery-zones', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ zoneId: zone.id }),
+      });
+      const result = await response.json() as { message?: string };
+      if (!response.ok) {
+        setMessage(result.message ?? 'Delivery area could not be deleted.');
+        return;
+      }
+      setMessage(`${zone.name} deleted from the demo environment.`);
+      router.refresh();
+    } catch {
+      setMessage('Could not reach the server. Try again shortly.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function updateZoneFee(zone: AdminDeliveryZone) {
     setBusy(true);
     setMessage('');
@@ -94,13 +130,56 @@ export function DeliveryZoneManager({ zones }: { zones: AdminDeliveryZone[] }) {
     }
   }
 
+  async function updateZoneEstimate(zone: AdminDeliveryZone) {
+    const estimate = estimates[zone.id] ?? {
+      enabled: zone.estimatedDeliveryEnabled,
+      minBusinessDays: String(zone.estimatedDeliveryMinBusinessDays),
+      maxBusinessDays: String(zone.estimatedDeliveryMaxBusinessDays),
+    };
+    const minBusinessDays = Number(estimate.minBusinessDays);
+    const maxBusinessDays = Number(estimate.maxBusinessDays);
+    if (!Number.isInteger(minBusinessDays) || !Number.isInteger(maxBusinessDays)
+      || minBusinessDays < 1 || maxBusinessDays < minBusinessDays || maxBusinessDays > 30) {
+      setMessage('Enter a valid delivery window between 1 and 30 business days.');
+      return;
+    }
+
+    setBusy(true);
+    setMessage('');
+    try {
+      const response = await fetch('/api/admin/delivery-zones', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'update_estimate',
+          zoneId: zone.id,
+          estimatedDeliveryEnabled: estimate.enabled,
+          estimatedDeliveryMinBusinessDays: minBusinessDays,
+          estimatedDeliveryMaxBusinessDays: maxBusinessDays,
+        }),
+      });
+      const result = await response.json() as { message?: string };
+      if (!response.ok) {
+        setMessage(result.message ?? 'Delivery estimate could not be updated.');
+        return;
+      }
+
+      setMessage(`${zone.name} delivery estimate updated.`);
+      router.refresh();
+    } catch {
+      setMessage('Could not reach the server. Try again shortly.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <section className="rounded-3xl border border-stone-200 bg-white p-6 shadow-sm">
       <div className="mb-6">
         <p className="mb-2 text-xs uppercase tracking-[0.24em] text-stone-500">Logistics</p>
         <h2 className="text-2xl font-semibold text-stone-900">Delivery areas and rates</h2>
         <p className="mt-2 max-w-2xl text-sm leading-6 text-stone-600">
-          Configure the areas you serve and their door-delivery fees. Rates are recalculated on the server and snapshotted with each order.
+          Configure areas, fees, and validated delivery windows. Fees and enabled estimates are recalculated on the server and snapshotted with each order.
         </p>
       </div>
 
@@ -151,39 +230,127 @@ export function DeliveryZoneManager({ zones }: { zones: AdminDeliveryZone[] }) {
               || (enteredFee.trim().length > 0 && Number.isInteger(feeNaira) && feeNaira >= 0);
 
             return (
-              <li key={zone.id} className="flex flex-wrap items-center justify-between gap-3 py-4">
-                <div>
+              <li key={zone.id} className="space-y-4 py-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
                   <p className="font-medium text-stone-900">{zone.name}</p>
                   <p className="mt-1 text-sm text-stone-600">{zone.active ? 'Available at checkout' : 'Disabled'}</p>
+                  </div>
+                  <div className="flex flex-wrap items-end gap-2">
+                    <label className="block space-y-1 text-xs font-medium text-stone-600">
+                      <span>Fee (NGN)</span>
+                      <input
+                        type="number"
+                        min="0"
+                        step="1"
+                        value={enteredFee ?? zone.deliveryFee / 100}
+                        onChange={(event) => setFees((current) => ({ ...current, [zone.id]: event.target.value }))}
+                        className="w-32 rounded-xl border border-stone-200 px-3 py-2 text-sm text-stone-900 outline-none focus:border-stone-900"
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      disabled={busy || !feeValid || feeNaira === zone.deliveryFee / 100}
+                      onClick={() => updateZoneFee(zone)}
+                      className="rounded-full border border-stone-300 px-3 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      Save fee
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setZoneActive(zone, !zone.active)}
+                      className="rounded-full border border-stone-300 px-4 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {zone.active
+                        ? demoMode ? 'Withdraw / disable' : 'Disable area'
+                        : 'Enable area'}
+                    </button>
+                    {demoMode ? (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void deleteZone(zone)}
+                        className="rounded-full border border-red-300 px-4 py-2 text-sm font-medium text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        Delete
+                      </button>
+                    ) : null}
+                  </div>
                 </div>
-                <div className="flex flex-wrap items-end gap-2">
-                  <label className="block space-y-1 text-xs font-medium text-stone-600">
-                    <span>Fee (NGN)</span>
-                    <input
-                      type="number"
-                      min="0"
-                      step="1"
-                      value={enteredFee ?? zone.deliveryFee / 100}
-                      onChange={(event) => setFees((current) => ({ ...current, [zone.id]: event.target.value }))}
-                      className="w-32 rounded-xl border border-stone-200 px-3 py-2 text-sm text-stone-900 outline-none focus:border-stone-900"
-                    />
-                  </label>
-                  <button
-                    type="button"
-                    disabled={busy || !feeValid || feeNaira === zone.deliveryFee / 100}
-                    onClick={() => updateZoneFee(zone)}
-                    className="rounded-full border border-stone-300 px-3 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    Save fee
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => setZoneActive(zone, !zone.active)}
-                    className="rounded-full border border-stone-300 px-4 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                    {zone.active ? 'Disable area' : 'Enable area'}
-                  </button>
+                <div className="grid gap-3 rounded-2xl bg-stone-50 p-4 sm:grid-cols-[minmax(0,1fr)_8rem_8rem_auto] sm:items-end">
+                  {(() => {
+                    const estimate = estimates[zone.id];
+                    const enabled = estimate?.enabled ?? zone.estimatedDeliveryEnabled;
+                    const minDays = estimate?.minBusinessDays ?? String(zone.estimatedDeliveryMinBusinessDays);
+                    const maxDays = estimate?.maxBusinessDays ?? String(zone.estimatedDeliveryMaxBusinessDays);
+                    const minValue = Number(minDays);
+                    const maxValue = Number(maxDays);
+                    const valid = Number.isInteger(minValue) && Number.isInteger(maxValue)
+                      && minValue >= 1 && maxValue >= minValue && maxValue <= 30;
+
+                    return (
+                      <>
+                        <label className="flex items-center gap-3 text-sm font-medium text-stone-700">
+                          <input
+                            type="checkbox"
+                            checked={enabled}
+                            onChange={(event) => setEstimates((current) => ({
+                              ...current,
+                              [zone.id]: { enabled: event.target.checked, minBusinessDays: minDays, maxBusinessDays: maxDays },
+                            }))}
+                            className="h-4 w-4 accent-stone-900"
+                          />
+                          Show estimate at checkout
+                        </label>
+                        <label className="block space-y-1 text-xs font-medium text-stone-600">
+                          <span>Minimum business days</span>
+                          <input
+                            type="number"
+                            min="1"
+                            max="30"
+                            step="1"
+                            value={minDays}
+                            onChange={(event) => setEstimates((current) => ({
+                              ...current,
+                              [zone.id]: { enabled, minBusinessDays: event.target.value, maxBusinessDays: maxDays },
+                            }))}
+                            className="w-full rounded-xl border border-stone-200 px-3 py-2 text-sm text-stone-900 outline-none focus:border-stone-900"
+                          />
+                        </label>
+                        <label className="block space-y-1 text-xs font-medium text-stone-600">
+                          <span>Maximum business days</span>
+                          <input
+                            type="number"
+                            min="1"
+                            max="30"
+                            step="1"
+                            value={maxDays}
+                            onChange={(event) => setEstimates((current) => ({
+                              ...current,
+                              [zone.id]: { enabled, minBusinessDays: minDays, maxBusinessDays: event.target.value },
+                            }))}
+                            className="w-full rounded-xl border border-stone-200 px-3 py-2 text-sm text-stone-900 outline-none focus:border-stone-900"
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          disabled={busy || !valid || (
+                            enabled === zone.estimatedDeliveryEnabled
+                            && minValue === zone.estimatedDeliveryMinBusinessDays
+                            && maxValue === zone.estimatedDeliveryMaxBusinessDays
+                          )}
+                          onClick={() => updateZoneEstimate(zone)}
+                          className="rounded-full border border-stone-300 px-4 py-2 text-sm font-medium text-stone-700 hover:bg-white disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          Save estimate
+                        </button>
+                      </>
+                    );
+                  })()}
+                  <p className="text-xs leading-5 text-stone-500 sm:col-span-4">
+                    Estimate is shown as business days after payment confirmation. Configure it only where operations can meet it; weekends and Nigerian public holidays may affect arrival.
+                  </p>
                 </div>
               </li>
             );

@@ -2,9 +2,15 @@ import { Prisma } from '@prisma/client';
 import { createHash, randomBytes } from 'node:crypto';
 import type { GuestCheckoutDetails } from '@api/lib/checkout-validation';
 import { quoteDelivery } from '@api/lib/delivery';
+import { assertCheckoutQuoteToken, CheckoutQuoteChangedError } from '@api/lib/checkout-quote-token';
 import { recordOrderStatus, recordPaymentStatus, recordReservationEvent } from '@api/lib/metrics';
 import { enqueueOrderNotification } from '@api/lib/notifications';
 import { prisma } from '@api/lib/prisma';
+import {
+  calculateEffectivePrice,
+  getApplicablePromotion,
+  loadActivePromotions,
+} from '@api/lib/pricing';
 
 const RESERVATION_WINDOW_MS = 2 * 60 * 60 * 1000;
 const MAX_DATABASE_INTEGER = 2_147_483_647;
@@ -14,7 +20,7 @@ const orderSelect = {
   status: true,
   total: true,
   expiresAt: true,
-  payment: { select: { reference: true } },
+  payment: { select: { reference: true, method: true } },
 } satisfies Prisma.OrderSelect;
 
 export class OrderRequestError extends Error {
@@ -28,6 +34,8 @@ export async function createPendingOrder(input: {
   cartId: string;
   idempotencyKey: string;
   customer: GuestCheckoutDetails;
+  quoteToken?: string;
+  paymentMethod?: 'bank_transfer' | 'paystack' | 'demo';
 }) {
   const existingOrder = await prisma.order.findUnique({
     where: { idempotencyKey: input.idempotencyKey },
@@ -53,6 +61,7 @@ export async function createPendingOrder(input: {
                   price: true,
                   stock: true,
                   published: true,
+                  categoryId: true,
                   variants: { where: { active: true }, select: { id: true } },
                 },
               },
@@ -86,11 +95,41 @@ export async function createPendingOrder(input: {
         throw new OrderRequestError('One or more products are no longer available.', 409);
       }
 
-      const delivery = await quoteDelivery(input.customer, transaction);
-      const subtotal = preparedItems.reduce((sum, item) => sum + item.price * item.quantity, 0);
+      const promotions = await loadActivePromotions(transaction, {
+        productIds: [...new Set(preparedItems.map((item) => item.productId))],
+        categoryIds: [...new Set(preparedItems.map((item) => item.product.categoryId))],
+        variantIds: [...new Set(preparedItems.flatMap((item) => item.variant?.id ? [item.variant.id] : []))],
+      }, now);
+      const pricedItems = preparedItems.map((item) => {
+        const campaign = getApplicablePromotion(promotions, {
+          productId: item.productId,
+          categoryId: item.product.categoryId,
+          variantId: item.variant?.id ?? null,
+        });
+        return { ...item, pricing: calculateEffectivePrice(item.price, campaign) };
+      });
+
+      const subtotal = pricedItems.reduce((sum, item) => sum + item.pricing.price * item.quantity, 0);
+      const delivery = await quoteDelivery(input.customer, transaction, subtotal);
       const total = subtotal + delivery.deliveryFee;
       if (!Number.isSafeInteger(total) || total > MAX_DATABASE_INTEGER) {
         throw new OrderRequestError('The cart total exceeds the supported order amount.', 400);
+      }
+      if (input.quoteToken) {
+        assertCheckoutQuoteToken(input.quoteToken, {
+          cartId: cart.id,
+          customer: input.customer,
+          items: pricedItems.map((item) => ({
+            productId: item.productId,
+            variantId: item.variant?.id ?? null,
+            quantity: item.quantity,
+            unitPrice: item.pricing.price,
+          })),
+          delivery,
+          subtotal,
+          deliveryFee: delivery.deliveryFee,
+          total,
+        });
       }
 
       const invoiceToken = randomBytes(32).toString('base64url');
@@ -123,22 +162,32 @@ export async function createPendingOrder(input: {
           deliveryZoneId: delivery.deliveryZoneId,
           deliveryZoneName: delivery.deliveryZoneName,
           deliveryAddress: delivery.deliveryAddress,
+          estimatedDeliveryMinBusinessDays: delivery.estimatedDeliveryMinBusinessDays,
+          estimatedDeliveryMaxBusinessDays: delivery.estimatedDeliveryMaxBusinessDays,
+          pickupLocationId: delivery.pickupLocationId,
+          ...(delivery.pickupLocationSnapshot
+            ? { pickupLocationSnapshot: delivery.pickupLocationSnapshot }
+            : {}),
           status: 'pending_payment',
           total,
           currency: 'NGN',
           expiresAt,
           items: {
-            create: preparedItems.map((item) => ({
+            create: pricedItems.map((item) => ({
               productId: item.productId,
               variantId: item.variant?.id,
               variantName: item.variant?.name,
               name: item.product.name,
               quantity: item.quantity,
-              unitPrice: item.price,
+              unitPrice: item.pricing.price,
+              regularUnitPrice: item.pricing.regularPrice,
+              promotionDiscount: item.pricing.discountAmount,
+              promotionCampaignId: item.pricing.promotionCampaignId,
+              promotionCampaignName: item.pricing.promotionCampaignName,
             })),
           },
           reservations: {
-            create: preparedItems.map((item) => ({
+            create: pricedItems.map((item) => ({
               productId: item.productId,
               variantId: item.variant?.id,
               lineKey: item.lineKey,
@@ -149,7 +198,8 @@ export async function createPendingOrder(input: {
           invoiceAccesses: { create: { tokenHash: hashInvoiceToken(invoiceToken) } },
           payment: {
             create: {
-              method: 'bank_transfer',
+              method: input.paymentMethod ?? 'bank_transfer',
+              provider: input.paymentMethod === 'paystack' ? 'paystack' : null,
               reference: paymentReference,
               status: 'pending',
               amount: total,
@@ -179,11 +229,14 @@ export async function createPendingOrder(input: {
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     if (result.created) {
       recordOrderStatus('pending_payment');
-      recordPaymentStatus('pending', 'bank_transfer');
+      recordPaymentStatus('pending', input.paymentMethod ?? 'bank_transfer');
       recordReservationEvent('reserved', reservationCount);
     }
     return result;
   } catch (error) {
+    if (error instanceof CheckoutQuoteChangedError) {
+      throw new OrderRequestError(error.message, 409);
+    }
     if (error instanceof OrderRequestError) {
       if (error.status === 409) {
         const concurrentOrder = await prisma.order.findUnique({
@@ -316,7 +369,7 @@ async function getIdempotentOrder(
     status: string;
     total: number;
     expiresAt: Date | null;
-    payment: { reference: string } | null;
+    payment: { reference: string; method: string } | null;
   },
   cartId: string,
 ) {
@@ -333,7 +386,13 @@ async function getIdempotentOrder(
 }
 
 function publicOrder(
-  order: { id: string; status: string; total: number; expiresAt: Date | null; payment: { reference: string } | null },
+  order: {
+    id: string;
+    status: string;
+    total: number;
+    expiresAt: Date | null;
+    payment: { reference: string; method: string } | null;
+  },
   invoiceToken: string,
 ) {
   if (!order.payment) throw new OrderRequestError('Payment details are unavailable for this order.', 409);
@@ -345,6 +404,7 @@ function publicOrder(
     currency: 'NGN',
     expiresAt: order.expiresAt,
     paymentReference: order.payment.reference,
+    paymentMethod: order.payment.method,
     invoiceUrl: `/invoice/${invoiceToken}`,
   };
 }

@@ -11,6 +11,7 @@ import {
 } from '@api/lib/admin-products';
 import { departments } from '@api/lib/departments';
 import { instrumentHttpHandler } from '@api/lib/http-metrics';
+import { ensureProductCampaignPrices, PromotionPricingError } from '@api/lib/pricing';
 import { prisma } from '@api/lib/prisma';
 import { createProductSlug } from '@api/lib/product-slug';
 import { productInputSchema, productUpdateSchema } from '@api/lib/product-validation';
@@ -126,6 +127,15 @@ async function postProduct(request: Request) {
         },
         select: { id: true, name: true, slug: true, published: true },
       });
+
+      try {
+        await ensureProductCampaignPrices(transaction, product.id);
+      } catch (error) {
+        if (error instanceof PromotionPricingError) {
+          throw new AdminProductRequestError(error.message, 409);
+        }
+        throw error;
+      }
 
       await transaction.auditLog.create({
         data: {

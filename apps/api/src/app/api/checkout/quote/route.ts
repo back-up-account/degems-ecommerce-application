@@ -1,10 +1,11 @@
 import { NextResponse } from 'next/server';
 import { getBankTransferDetails } from '@api/lib/bank-transfer';
-import { CartNotConfiguredError, readCurrentCart } from '@api/lib/cart';
+import { CartNotConfiguredError, getCurrentCartId, readCurrentCart } from '@api/lib/cart';
+import { createCheckoutQuoteToken } from '@api/lib/checkout-quote-token';
 import { guestCheckoutSchema } from '@api/lib/checkout-validation';
-import { DeliveryZoneUnavailableError, quoteDelivery } from '@api/lib/delivery';
+import { DeliveryZoneUnavailableError, PickupLocationUnavailableError, quoteDelivery } from '@api/lib/delivery';
 import { instrumentHttpHandler } from '@api/lib/http-metrics';
-import { recordCheckoutOnboarding } from '@api/lib/metrics';
+import { isDemoEnvironment } from '@api/lib/demo-environment';
 
 async function postCheckoutQuote(request: Request) {
   if (!process.env.DATABASE_URL) {
@@ -39,18 +40,45 @@ async function postCheckoutQuote(request: Request) {
       );
     }
 
-    const delivery = await quoteDelivery(parsed.data);
+    const delivery = await quoteDelivery(parsed.data, undefined, cart.subtotal);
     const total = cart.subtotal + delivery.deliveryFee;
     if (!Number.isSafeInteger(total) || total > 2_147_483_647) {
       return NextResponse.json({ message: 'The cart total exceeds the supported order amount.' }, { status: 400 });
     }
+    const cartId = await getCurrentCartId();
+    if (!cartId) {
+      return NextResponse.json({ message: 'Your cart changed. Review it and request a new quote.' }, { status: 409 });
+    }
+    const quoteToken = createCheckoutQuoteToken({
+      cartId,
+      customer: parsed.data,
+      items: cart.items.map((item) => ({
+        productId: item.productId,
+        variantId: item.variantId,
+        quantity: item.quantity,
+        unitPrice: item.price,
+      })),
+      delivery,
+      subtotal: cart.subtotal,
+      deliveryFee: delivery.deliveryFee,
+      total,
+    });
 
-    const bankDetails = getBankTransferDetails();
-    const orderPlacementEnabled = process.env.CHECKOUT_ORDERS_ENABLED === 'true'
-      && Boolean(process.env.ORDER_EXPIRY_SECRET && process.env.ORDER_EXPIRY_SECRET.length >= 32)
-      && bankDetails !== null;
+    const demoMode = process.env.DEMO_MODE === 'true';
+    const checkoutWindowConfigured = process.env.CHECKOUT_ORDERS_ENABLED === 'true'
+      && Boolean(process.env.ORDER_EXPIRY_SECRET && process.env.ORDER_EXPIRY_SECRET.length >= 32);
+    const paymentOptions = demoMode
+      ? { bankTransfer: false, paystack: false }
+      : {
+        bankTransfer: checkoutWindowConfigured && getBankTransferDetails() !== null,
+        paystack: checkoutWindowConfigured && process.env.PAYSTACK_ENABLED === 'true',
+      };
+    const orderPlacementEnabled = demoMode
+      ? isDemoEnvironment()
+        && process.env.DEMO_CHECKOUT_ENABLED === 'true'
+        && Boolean(process.env.ORDER_EXPIRY_SECRET && process.env.ORDER_EXPIRY_SECRET.length >= 32)
+      : paymentOptions.bankTransfer || paymentOptions.paystack;
 
-    recordCheckoutOnboarding('guest');
     return NextResponse.json({
       quote: {
         customer: parsed.data,
@@ -58,6 +86,13 @@ async function postCheckoutQuote(request: Request) {
         deliveryFee: delivery.deliveryFee,
         deliveryZoneName: delivery.deliveryZoneName,
         deliveryAddress: delivery.deliveryAddress,
+        estimatedDeliveryMinBusinessDays: delivery.estimatedDeliveryMinBusinessDays,
+        estimatedDeliveryMaxBusinessDays: delivery.estimatedDeliveryMaxBusinessDays,
+        estimatedDeliveryStartDate: delivery.estimatedDeliveryStartDate,
+        estimatedDeliveryEndDate: delivery.estimatedDeliveryEndDate,
+        pickupLocation: delivery.pickupLocationSnapshot,
+        freeShippingApplied: delivery.freeShippingApplied,
+        quoteToken,
         items: cart.items.map((item) => ({
           productId: item.productId,
           name: item.name,
@@ -71,12 +106,16 @@ async function postCheckoutQuote(request: Request) {
       },
       orderCreated: false,
       orderPlacementEnabled,
+      paymentOptions,
     }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     if (error instanceof CartNotConfiguredError) {
       return NextResponse.json({ message: 'Product database is not configured.' }, { status: 503 });
     }
     if (error instanceof DeliveryZoneUnavailableError) {
+      return NextResponse.json({ message: error.message }, { status: 409 });
+    }
+    if (error instanceof PickupLocationUnavailableError) {
       return NextResponse.json({ message: error.message }, { status: 409 });
     }
     throw error;

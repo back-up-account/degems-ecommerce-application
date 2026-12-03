@@ -3,13 +3,10 @@ import { recordOrderStatus, recordPaymentStatus } from '@api/lib/metrics';
 import { enqueueOrderNotification } from '@api/lib/notifications';
 import { prisma } from '@api/lib/prisma';
 import { hashInvoiceToken } from '@api/lib/orders';
+import { isDemoEnvironment } from '@api/lib/demo-environment';
+import { PaymentRequestError, settlePendingOrderPayment } from '@api/lib/payment-settlement';
 
-export class PaymentRequestError extends Error {
-  constructor(message: string, readonly status: number) {
-    super(message);
-    this.name = 'PaymentRequestError';
-  }
-}
+export { PaymentRequestError } from '@api/lib/payment-settlement';
 
 export async function reportBankTransfer(input: {
   token: string;
@@ -24,6 +21,9 @@ export async function reportBankTransfer(input: {
   const { order } = invoice;
   const { payment } = order;
   if (!payment) throw new PaymentRequestError('Invoice not found.', 404);
+  if (payment.method !== 'bank_transfer') {
+    throw new PaymentRequestError('This invoice does not accept manual bank-transfer reports.', 409);
+  }
   if (order.status === 'expired' || (order.expiresAt && order.expiresAt <= new Date())) {
     throw new PaymentRequestError('This payment window has expired. Contact DEGEMS support before transferring.', 410);
   }
@@ -69,80 +69,72 @@ export async function reportBankTransfer(input: {
 }
 
 export async function confirmOrderPayment(orderId: string, adminId: string) {
-  const now = new Date();
   const result = await prisma.$transaction(async (transaction) => {
     const order = await transaction.order.findUnique({
       where: { id: orderId },
-      include: { payment: true, items: true, reservations: true },
+      include: { payment: true },
     });
     if (!order?.payment) throw new PaymentRequestError('Order or payment record not found.', 404);
 
+    if (order.payment.method !== 'bank_transfer') {
+      throw new PaymentRequestError('Only manual bank transfers can be confirmed through this workflow.', 409);
+    }
     if (order.status === 'confirmed' && order.payment.status === 'confirmed') {
       return { status: 'confirmed' as const, alreadyConfirmed: true };
     }
     if (order.status !== 'payment_under_review' || order.payment.status !== 'under_review') {
       throw new PaymentRequestError('Only a transfer under review can be confirmed.', 409);
     }
-    if (!order.expiresAt || order.expiresAt <= now) {
-      throw new PaymentRequestError('The reservation expired. Resolve inventory availability before confirming.', 409);
-    }
     if (!order.payment.bankTransferReference) {
       throw new PaymentRequestError('A customer transfer reference is required before review.', 409);
     }
 
-    const activeReservations = order.reservations.filter((reservation) => (
-      reservation.releasedAt === null
-      && reservation.expiresAt > now
-      && order.items.some((item) => (
-        item.productId === reservation.productId
-        && item.variantId === reservation.variantId
-        && item.quantity === reservation.quantity
-      ))
-    ));
-    if (order.items.length === 0 || activeReservations.length !== order.items.length) {
-      throw new PaymentRequestError('Inventory reservation is missing or expired. Resolve the order manually.', 409);
-    }
-
-    const paymentUpdated = await transaction.payment.updateMany({
-      where: { id: order.payment.id, status: 'under_review' },
-      data: { status: 'confirmed', confirmedAt: now, confirmedById: adminId },
-    });
-    const orderUpdated = await transaction.order.updateMany({
-      where: { id: order.id, status: 'payment_under_review', expiresAt: { gt: now } },
-      data: { status: 'confirmed' },
-    });
-    if (paymentUpdated.count !== 1 || orderUpdated.count !== 1) {
-      throw new PaymentRequestError('Payment status changed at the same time. Reload and verify the order.', 409);
-    }
-
-    await transaction.auditLog.create({
-      data: {
-        actorId: adminId,
-        action: 'order.payment.confirmed',
-        entityType: 'Order',
-        entityId: order.id,
-        details: { paymentId: order.payment.id, amountKobo: order.payment.amount },
-      },
-    });
-    await enqueueOrderNotification(transaction, {
+    return settlePendingOrderPayment(transaction, {
       orderId: order.id,
-      eventType: 'payment_confirmed',
-      channel: 'webhook',
+      expectedOrderStatus: 'payment_under_review',
+      expectedPaymentStatus: 'under_review',
+      expectedMethod: 'bank_transfer',
+      actorId: adminId,
+      auditAction: 'order.payment.confirmed',
+      auditDetails: {},
     });
-    if (order.customerEmail) {
-      await enqueueOrderNotification(transaction, {
-        orderId: order.id,
-        eventType: 'payment_confirmed',
-        channel: 'email',
-        recipient: order.customerEmail,
-      });
-    }
-
-    return { status: 'confirmed' as const, alreadyConfirmed: false };
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   if (!result.alreadyConfirmed) {
     recordOrderStatus('confirmed');
     recordPaymentStatus('confirmed', 'bank_transfer');
+  }
+  return result;
+}
+
+export async function simulateDemoOrderPayment(orderId: string, adminId: string) {
+  if (!isDemoEnvironment() || process.env.DEMO_CHECKOUT_ENABLED !== 'true') {
+    throw new PaymentRequestError('Demo payment simulation is unavailable.', 403);
+  }
+
+  const result = await prisma.$transaction(async (transaction) => {
+    const order = await transaction.order.findUnique({
+      where: { id: orderId },
+      select: { payment: { select: { method: true } } },
+    });
+    if (!order?.payment) throw new PaymentRequestError('Order or payment record not found.', 404);
+    if (order.payment.method !== 'demo') {
+      throw new PaymentRequestError('Only demo orders can use simulated payment.', 409);
+    }
+
+    return settlePendingOrderPayment(transaction, {
+      orderId,
+      expectedOrderStatus: 'pending_payment',
+      expectedPaymentStatus: 'pending',
+      expectedMethod: 'demo',
+      actorId: adminId,
+      auditAction: 'demo.payment.simulated',
+      auditDetails: { simulated: true, source: 'demo_admin' },
+    });
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+
+  if (!result.alreadyConfirmed) {
+    recordOrderStatus('confirmed');
+    recordPaymentStatus('confirmed', 'demo');
   }
   return result;
 }

@@ -2,7 +2,9 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:
 import { createTransport } from 'nodemailer-v10';
 import { Prisma } from '@prisma/client';
 import { formatNairaFromKobo } from '@api/lib/utils';
+import { customerStageLabel } from '@api/lib/customer-tracking';
 import { prisma } from '@api/lib/prisma';
+import { accountReturnPathSchema } from '@api/lib/account-validation';
 
 const MAX_ATTEMPTS = 6;
 const BATCH_SIZE = 25;
@@ -43,6 +45,7 @@ export async function enqueueAccountNotification(
     eventType: 'account_verification' | 'password_reset' | 'staff_password_reset' | 'staff_invitation';
     recipient: string;
     token: string;
+    callbackUrl?: string;
   },
 ) {
   await transaction.notification.create({
@@ -50,12 +53,14 @@ export async function enqueueAccountNotification(
       eventType: input.eventType,
       channel: 'email',
       recipient: input.recipient,
+      ...(input.callbackUrl ? { payload: { callbackUrl: input.callbackUrl } } : {}),
       secretPayload: encryptSecret(input.token),
     },
   });
 }
 
 export function isAccountEmailDeliveryConfigured() {
+  if (process.env.DEMO_MODE === 'true') return false;
   if (!isSmtpConfigured() || !process.env.NEXTAUTH_SECRET || process.env.NEXTAUTH_SECRET.length < 32) return false;
 
   try {
@@ -70,6 +75,15 @@ export function isAccountEmailDeliveryConfigured() {
 }
 
 export async function dispatchNotificationBatch() {
+  if (process.env.DEMO_MODE === 'true') {
+    return {
+      sentCount: 0,
+      retryCount: 0,
+      failedCount: 0,
+      skippedForConfiguration: await prisma.notification.count({ where: { status: 'queued' } }),
+    };
+  }
+
   const enabledChannels = getConfiguredChannels();
   if (enabledChannels.length === 0) {
     return {
@@ -317,6 +331,7 @@ async function sendCustomerEmail(notification: {
     await sendAccountActionEmail({
       eventType,
       recipient: notification.recipient,
+      payload: notification.payload,
       secretPayload: notification.secretPayload,
     });
     return;
@@ -331,25 +346,43 @@ async function sendCustomerEmail(notification: {
   if (!order) throw new NotificationDeliveryError('order_unavailable');
 
   const orderReference = `DG-${order.id.slice(0, 8).toUpperCase()}`;
+  const payload = notification.payload
+    && typeof notification.payload === 'object'
+    && !Array.isArray(notification.payload)
+    ? notification.payload
+    : null;
+  const fulfillmentStatus = payload && typeof payload.status === 'string' ? payload.status : null;
+  const rescheduledAt = payload && typeof payload.rescheduledAt === 'string'
+    ? new Date(payload.rescheduledAt)
+    : null;
   const detail = order.dispatchProvider
     ? ` Dispatch: ${order.dispatchProvider}${order.dispatchReference ? ` (${order.dispatchReference})` : ''}.`
     : '';
   const subjects: Record<string, string> = {
     order_created: `DEGEMS invoice ${orderReference}`,
     payment_confirmed: `Payment confirmed for ${orderReference}`,
-    fulfillment_status_changed: `Order update for ${orderReference}`,
+    fulfillment_status_changed: fulfillmentStatus
+      ? `${customerStageLabel(fulfillmentStatus)}: ${orderReference}`
+      : `Order update for ${orderReference}`,
     order_cancelled: `Order cancelled: ${orderReference}`,
     order_refunded: `Refund recorded for ${orderReference}`,
   };
   const text = [
     `Your DEGEMS order ${orderReference} has been updated.`,
-    `Order status: ${order.status.replaceAll('_', ' ')}.`,
+    `Current order status: ${order.status.replaceAll('_', ' ')}.`,
+    fulfillmentStatus ? `Delivery update: ${customerStageLabel(fulfillmentStatus)}.` : '',
     `Amount: ${formatNairaFromKobo(order.total)}.`,
     notification.eventType === 'order_created' ? `Secure invoice: ${getInvoiceUrl(notification.secretPayload)}.` : '',
     order.deliveryZoneName ? `Delivery area: ${order.deliveryZoneName}.` : '',
     detail,
-    notification.payload && typeof notification.payload === 'object' && !Array.isArray(notification.payload)
-      ? Object.entries(notification.payload).map(([key, value]) => `${formatEventName(key)}: ${String(value)}.`).join(' ')
+    rescheduledAt && Number.isFinite(rescheduledAt.getTime())
+      ? `New delivery appointment: ${rescheduledAt.toLocaleString('en-NG')}.`
+      : '',
+    payload
+      ? Object.entries(payload)
+        .filter(([key]) => key !== 'status' && key !== 'rescheduledAt')
+        .map(([key, value]) => `${formatEventName(key)}: ${String(value)}.`)
+        .join(' ')
       : '',
   ].filter(Boolean).join('\n');
 
@@ -363,6 +396,7 @@ async function sendCustomerEmail(notification: {
 async function sendAccountActionEmail(notification: {
   eventType: 'account_verification' | 'password_reset' | 'staff_password_reset' | 'staff_invitation';
   recipient: string;
+  payload: Prisma.JsonValue | null;
   secretPayload: string | null;
 }) {
   const token = notification.secretPayload ? decryptSecret(notification.secretPayload) : null;
@@ -385,7 +419,11 @@ async function sendAccountActionEmail(notification: {
   }
 
   const verification = notification.eventType === 'account_verification';
-  const actionUrl = getAccountActionUrl(verification ? '/account/verify' : '/account/reset-password', token);
+  const actionUrl = new URL(getAccountActionUrl(verification ? '/account/verify' : '/account/reset-password', token));
+  if (verification && notification.payload && typeof notification.payload === 'object' && !Array.isArray(notification.payload)) {
+    const callbackUrl = accountReturnPathSchema.safeParse(notification.payload.callbackUrl);
+    if (callbackUrl.success) actionUrl.searchParams.set('callbackUrl', callbackUrl.data);
+  }
   const forcedStaffReset = notification.eventType === 'staff_password_reset';
   await sendSmtpEmail({
     to: notification.recipient,
@@ -395,10 +433,10 @@ async function sendAccountActionEmail(notification: {
         ? 'Action required: update your DEGEMS staff password'
         : 'Reset your DEGEMS password',
     text: verification
-      ? `Confirm your email address, then choose a password to finish creating your DEGEMS customer account:\n${actionUrl}\n\nThis link expires in 30 minutes. If you did not request this account, you can ignore this email.`
+      ? `Confirm your email address, then choose a password to finish creating your DEGEMS customer account:\n${actionUrl.toString()}\n\nThis link expires in 30 minutes. If you did not request this account, you can ignore this email.`
       : forcedStaffReset
-        ? `A DEGEMS administrator requires you to change your staff password. Use this one-time link to choose a new password:\n${actionUrl}\n\nThis link expires in 30 minutes. Your existing sessions have been signed out. Contact your administrator if you did not expect this request.`
-        : `Use this link to reset your DEGEMS password:\n${actionUrl}\n\nThis link expires in 30 minutes. If you did not request a reset, you can ignore this email.`,
+        ? `A DEGEMS administrator requires you to change your staff password. Use this one-time link to choose a new password:\n${actionUrl.toString()}\n\nThis link expires in 30 minutes. Your existing sessions have been signed out. Contact your administrator if you did not expect this request.`
+        : `Use this link to reset your DEGEMS password:\n${actionUrl.toString()}\n\nThis link expires in 30 minutes. If you did not request a reset, you can ignore this email.`,
   });
 }
 

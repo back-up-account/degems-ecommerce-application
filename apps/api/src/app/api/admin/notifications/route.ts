@@ -5,6 +5,7 @@ import { authorizeAdminPermission } from '@api/lib/admin-api-auth';
 import { instrumentHttpHandler } from '@api/lib/http-metrics';
 import { prisma } from '@api/lib/prisma';
 import { retryFailedNotification } from '@api/lib/notifications';
+import { isDemoEnvironment } from '@api/lib/demo-environment';
 
 const retrySchema = z.object({ notificationId: z.string().uuid() }).strict();
 
@@ -12,8 +13,10 @@ async function getFailedNotifications() {
   const authorization = await authorizeAdminPermission('notifications.manage');
   if ('response' in authorization) return authorization.response;
 
-  const [failedCount, notifications] = await Promise.all([
+  const demoMode = isDemoEnvironment();
+  const [failedCount, queuedCount, notifications] = await Promise.all([
     prisma.notification.count({ where: { status: 'failed' } }),
+    prisma.notification.count({ where: { status: 'queued' } }),
     prisma.notification.findMany({
       where: { status: 'failed' },
       orderBy: { updatedAt: 'desc' },
@@ -32,6 +35,8 @@ async function getFailedNotifications() {
 
   return NextResponse.json({
     failedCount,
+    queuedCount,
+    demoMode,
     notifications: notifications.map((notification) => ({
       ...notification,
       orderReference: notification.orderId ? `DG-${notification.orderId.slice(0, 8).toUpperCase()}` : null,
@@ -43,6 +48,12 @@ async function getFailedNotifications() {
 async function postRetryNotification(request: Request) {
   const authorization = await authorizeAdminPermission('notifications.manage');
   if ('response' in authorization) return authorization.response;
+  if (isDemoEnvironment()) {
+    return NextResponse.json(
+      { message: 'External notification delivery is disabled in the demo sandbox; events remain queued for inspection.' },
+      { status: 409 },
+    );
+  }
 
   let body: unknown;
   try {

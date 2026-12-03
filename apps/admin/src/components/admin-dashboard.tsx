@@ -3,8 +3,11 @@
 import {
   Bell,
   ClipboardList,
+  Megaphone,
   MapPin,
   Package,
+  Route,
+  Sparkles,
   ShieldCheck,
   ShoppingCart,
   UserCog,
@@ -18,12 +21,17 @@ import type {
 } from '@api/lib/admin-dashboard-types';
 import { AdminCustomers } from '@/components/admin-customers';
 import { AdminAuditLog } from '@/components/admin-audit-log';
+import { AdminBannerManager } from '@/components/admin-banner-manager';
+import { AdminCampaignManager } from '@/components/admin-campaign-manager';
 import { AdminNotificationManager } from '@/components/admin-notification-manager';
+import { AdminFulfillmentManager } from '@/components/admin-fulfillment-manager';
+import { AdminPackagingWorkspace } from '@/components/admin-packaging-workspace';
 import { AdminOrderPayments } from '@/components/admin-order-payments';
 import { AdminPanel } from '@/components/admin-panel';
 import { AdminSecuritySettings } from '@/components/admin-security-settings';
 import { AdminStaffManager } from '@/components/admin-staff-manager';
 import { DeliveryZoneManager } from '@/components/delivery-zone-manager';
+import { ShippingOptionsManager } from '@/components/shipping-options-manager';
 
 const sectionDetails: Record<AdminSectionId, { label: string; description: string; icon: LucideIcon }> = {
   catalog: {
@@ -43,13 +51,28 @@ const sectionDetails: Record<AdminSectionId, { label: string; description: strin
   },
   delivery: {
     label: 'Delivery',
-    description: 'Configure delivery zones, fees and availability.',
+    description: 'Configure delivery zones, free-shipping rules and pickup stations.',
     icon: MapPin,
   },
   notifications: {
     label: 'Notifications',
     description: 'Review failed notifications and retry dispatch.',
     icon: Bell,
+  },
+  fulfillment: {
+    label: 'Fulfilment & dispatch',
+    description: 'Monitor paid orders, packaging, riders, delivery progress, and deadlines.',
+    icon: Route,
+  },
+  campaigns: {
+    label: 'Promotional campaigns',
+    description: 'Schedule product, variant, or catalogue discounts with server-validated pricing.',
+    icon: Sparkles,
+  },
+  banners: {
+    label: 'Banners & announcements',
+    description: 'Draft storefront announcements and schedule their display.',
+    icon: Megaphone,
   },
   staff: {
     label: 'Staff access',
@@ -73,6 +96,8 @@ export function AdminDashboard({
   orders,
   customers,
   deliveryZones,
+  shippingSettings,
+  pickupLocations,
   auditEvents,
   permissions,
   canManageCatalog,
@@ -82,7 +107,18 @@ export function AdminDashboard({
   canManagePayments,
   canViewOrderValues,
   canViewDeliveryAddress,
+  canManageCustomers,
+  demoMode,
+  canManagePackaging,
+  canAssignPackaging,
+  canManageDispatch,
+  canUpdateRider,
+  canManageCampaigns,
+  canPublishCampaigns,
+  canManageBanners,
+  canPublishBanners,
 }: AdminDashboardData) {
+  const packagingOnly = canManagePackaging && !canAssignPackaging && !canManageDispatch;
   const catalogDetails = canManageCatalog
     ? canAdjustInventory
       ? {
@@ -101,9 +137,35 @@ export function AdminDashboard({
         description: 'View product identifiers and manage stock. Listing details and prices are read-only.',
       }
       : sectionDetails.catalog;
-  const sections = (Object.keys(sectionDetails) as AdminSectionId[])
+  const customerDetails = canManageCustomers
+    ? sectionDetails.customers
+    : {
+      ...sectionDetails.customers,
+      description: 'View synthetic customer accounts in this isolated demo environment.',
+    };
+  const sectionIds = packagingOnly ? ['fulfillment'] as AdminSectionId[] : Object.keys(sectionDetails) as AdminSectionId[];
+  const sections = sectionIds
     .filter((id) => permissions[id])
-    .map((id) => ({ id, ...(id === 'catalog' ? catalogDetails : sectionDetails[id]) }));
+    .map((id) => ({
+      id,
+      ...(packagingOnly && id === 'fulfillment'
+        ? {
+          ...sectionDetails.fulfillment,
+          label: 'Packaging workspace',
+          description: 'Work only on orders assigned to your packaging account.',
+        }
+        : id === 'catalog'
+        ? catalogDetails
+        : id === 'customers'
+          ? customerDetails
+          : demoMode && id === 'notifications'
+            ? {
+              ...sectionDetails.notifications,
+              label: 'Notification outbox',
+              description: 'Inspect simulated events. External email and webhook delivery is disabled.',
+            }
+          : sectionDetails[id]),
+    }));
   const [activeSection, setActiveSection] = useState<AdminSectionId>(() => sections[0]?.id ?? 'catalog');
   const activeDetails = sections.find((section) => section.id === activeSection) ?? sections[0];
 
@@ -117,8 +179,8 @@ export function AdminDashboard({
 
   return (
     <div className="grid min-w-0 gap-5 lg:grid-cols-[15rem_minmax(0,1fr)] lg:items-start">
-      <nav aria-label="Store administration sections" className="min-w-0 rounded-3xl border border-stone-200 bg-white p-3 shadow-sm lg:sticky lg:top-28">
-        <p className="px-3 py-2 text-xs font-semibold uppercase tracking-[0.18em] text-stone-500">Management</p>
+      <nav aria-label="Store administration sections" className="min-w-0 rounded-3xl border border-gray-800 bg-gray-900 p-3 shadow-sm lg:sticky lg:top-28">
+        <p className="px-3 py-2 text-xs font-semibold uppercase tracking-[0.18em] text-gray-400">Management</p>
         <div className="flex gap-2 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible">
           {sections.map(({ id, label, icon: Icon }) => {
             const isActive = id === activeDetails.id;
@@ -130,11 +192,11 @@ export function AdminDashboard({
                 onClick={() => setActiveSection(id)}
                 className={`flex shrink-0 items-center gap-3 rounded-2xl px-3 py-3 text-left text-sm font-medium transition lg:w-full ${
                   isActive
-                    ? 'bg-stone-900 text-white shadow-sm'
-                    : 'text-stone-600 hover:bg-stone-50 hover:text-stone-900'
+                    ? 'bg-blue-600 text-white shadow-sm'
+                    : 'text-gray-300 hover:bg-gray-800 hover:text-white'
                 }`}
               >
-                <Icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-brass-200' : 'text-stone-500'}`} aria-hidden="true" />
+                <Icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-blue-100' : 'text-gray-400'}`} aria-hidden="true" />
                 <span>{label}</span>
               </button>
             );
@@ -161,11 +223,39 @@ export function AdminDashboard({
               canManagePayments={canManagePayments}
               canViewOrderValues={canViewOrderValues}
               canViewDeliveryAddress={canViewDeliveryAddress}
+              demoMode={demoMode}
             />
           ) : null}
-          {activeDetails.id === 'customers' ? <AdminCustomers customers={customers} /> : null}
-          {activeDetails.id === 'delivery' ? <DeliveryZoneManager zones={deliveryZones} /> : null}
+          {activeDetails.id === 'customers' ? (
+            <AdminCustomers customers={customers} canManage={canManageCustomers} />
+          ) : null}
+          {activeDetails.id === 'delivery' ? (
+            <>
+              <DeliveryZoneManager zones={deliveryZones} demoMode={demoMode} />
+              <ShippingOptionsManager settings={shippingSettings} pickupLocations={pickupLocations} />
+            </>
+          ) : null}
           {activeDetails.id === 'notifications' ? <AdminNotificationManager /> : null}
+          {activeDetails.id === 'fulfillment' ? (
+            packagingOnly
+              ? <AdminPackagingWorkspace />
+              : (
+                <AdminFulfillmentManager
+                  canManagePackaging={canManagePackaging}
+                  canAssignPackaging={canAssignPackaging}
+                  canManageDispatch={canManageDispatch}
+                  canUpdateRider={canUpdateRider}
+                  canManageRiderAccounts={permissions.staff}
+                  demoMode={demoMode}
+                />
+              )
+          ) : null}
+          {activeDetails.id === 'campaigns' ? (
+            <AdminCampaignManager canManage={canManageCampaigns} canPublish={canPublishCampaigns} />
+          ) : null}
+          {activeDetails.id === 'banners' ? (
+            <AdminBannerManager canManage={canManageBanners} canPublish={canPublishBanners} />
+          ) : null}
           {activeDetails.id === 'staff' ? <AdminStaffManager /> : null}
           {activeDetails.id === 'security' ? <AdminSecuritySettings /> : null}
           {activeDetails.id === 'audit' ? <AdminAuditLog events={auditEvents} /> : null}

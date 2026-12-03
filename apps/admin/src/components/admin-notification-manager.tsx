@@ -14,6 +14,8 @@ type FailedNotification = {
 
 type NotificationResult = {
   failedCount: number;
+  queuedCount?: number;
+  demoMode?: boolean;
   notifications: FailedNotification[];
 };
 
@@ -85,7 +87,9 @@ export function AdminNotificationManager() {
       <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="mb-2 text-xs uppercase tracking-[0.24em] text-stone-500">Operations</p>
-          <h2 className="text-2xl font-semibold text-stone-900">Failed notifications</h2>
+          <h2 className="text-2xl font-semibold text-stone-900">
+            {result.demoMode ? 'Notification outbox (simulated)' : 'Failed notifications'}
+          </h2>
         </div>
         <div className="flex items-center gap-3">
           <span className="text-sm text-stone-600">{result.failedCount} failed</span>
@@ -100,7 +104,9 @@ export function AdminNotificationManager() {
         </div>
       </div>
       <p className="mb-4 text-sm leading-6 text-stone-600">
-        Review the provider configuration before retrying. Retries are audited and use the normal delivery worker.
+        {result.demoMode
+          ? `External delivery is disabled. ${result.queuedCount ?? 0} notification event(s) remain queued as simulated records.`
+          : 'Review the provider configuration before retrying. Retries are audited and use the normal delivery worker.'}
       </p>
       {loading ? <p role="status" className="text-sm text-stone-600">Loading notification queue...</p> : null}
       {!loading && result.notifications.length === 0 ? (
@@ -124,14 +130,14 @@ export function AdminNotificationManager() {
                   Last updated {new Date(notification.updatedAt).toLocaleString('en-NG')}
                 </p>
               </div>
-              <button
+              {!result.demoMode ? <button
                 type="button"
                 disabled={busyId === notification.id}
                 onClick={() => void retry(notification.id)}
                 className="rounded-full border border-stone-300 px-4 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50 disabled:opacity-50"
               >
                 {busyId === notification.id ? 'Queueing...' : 'Retry notification'}
-              </button>
+              </button> : null}
             </article>
           ))}
         </div>

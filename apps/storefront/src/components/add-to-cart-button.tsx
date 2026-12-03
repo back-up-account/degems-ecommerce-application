@@ -1,34 +1,48 @@
 'use client';
 
+import { useRouter } from 'next/navigation';
 import { useState } from 'react';
-import Link from 'next/link';
 import { formatNairaFromKobo } from '@api/lib/utils';
-import { publishCartUpdate } from '@api/lib/cart-events';
+import { publishCartOpen, publishCartUpdate } from '@api/lib/cart-events';
+import { ProductPrice } from '@/components/product-price';
+
+type PriceDetails = {
+  price: number;
+  regularPrice: number;
+  discountAmount: number;
+  discountPercentage: number;
+  promotionCampaignId: string | null;
+  promotionCampaignName: string | null;
+};
 
 export function AddToCartButton({
   productId,
   available,
   stock,
+  productPrice,
+  referencePrice,
   variants,
 }: {
   productId: string;
   available: boolean;
   stock: number;
-  variants: Array<{ id: string; name: string; price: number; stock: number }>;
+  productPrice: PriceDetails;
+  referencePrice?: number | null;
+  variants: Array<{ id: string; name: string; stock: number } & PriceDetails>;
 }) {
+  const router = useRouter();
   const [message, setMessage] = useState('');
   const [isAdding, setIsAdding] = useState(false);
   const [selectedVariantId, setSelectedVariantId] = useState('');
   const [quantity, setQuantity] = useState(1);
-  const [addedToCart, setAddedToCart] = useState(false);
   const selectedVariant = variants.find((variant) => variant.id === selectedVariantId);
   const maxQuantity = selectedVariant?.stock ?? (variants.length > 0 ? 0 : stock);
   const canAdd = maxQuantity > 0 && (variants.length > 0 || available);
+  const displayedPrice = selectedVariant ?? productPrice;
 
   async function addToCart() {
     setIsAdding(true);
     setMessage('');
-    setAddedToCart(false);
 
     try {
       const response = await fetch('/api/cart', {
@@ -53,8 +67,8 @@ export function AddToCartButton({
       }
 
       publishCartUpdate(result.itemCount);
-      setAddedToCart(true);
-      setMessage(`Added ${quantity} ${quantity === 1 ? 'item' : 'items'} to your cart.`);
+      publishCartOpen();
+      router.push('/products');
     } catch {
       setMessage('Could not reach the server. Try again shortly.');
     } finally {
@@ -64,6 +78,11 @@ export function AddToCartButton({
 
   return (
     <div className="space-y-2">
+      <ProductPrice
+        {...displayedPrice}
+        referencePrice={selectedVariant ? null : referencePrice}
+        label={variants.length > 0 && !selectedVariant ? 'Starting price' : undefined}
+      />
       {variants.length > 0 ? (
         <label className="block space-y-2 text-sm font-medium text-stone-700">
           <span>Choose an option</span>
@@ -73,16 +92,22 @@ export function AddToCartButton({
               setSelectedVariantId(event.target.value);
               setQuantity(1);
               setMessage('');
-              setAddedToCart(false);
             }}
-            className="w-full rounded-2xl border border-stone-200 bg-white px-4 py-3 text-sm text-stone-900 outline-none focus:border-stone-900"
+            className="w-full rounded-xl border border-stone-200 bg-white px-4 py-3 text-base text-stone-900 outline-none focus:border-degems-brand"
           >
             <option value="">Select a variant</option>
-            {variants.map((variant) => (
-              <option key={variant.id} value={variant.id} disabled={variant.stock <= 0}>
-                {`${variant.name} — ${formatNairaFromKobo(variant.price)} — ${variant.stock > 0 ? `${variant.stock} available` : 'out of stock'}`}
-              </option>
-            ))}
+            {variants.map((variant) => {
+              const discountLabel = variant.promotionCampaignId
+                ? variant.discountPercentage > 0
+                  ? ` · ${variant.discountPercentage}% OFF`
+                  : ` · Save ${formatNairaFromKobo(variant.discountAmount)}`
+                : '';
+              return (
+                <option key={variant.id} value={variant.id} disabled={variant.stock <= 0}>
+                  {`${variant.name} — ${formatNairaFromKobo(variant.price)}${discountLabel} — ${variant.stock > 0 ? `${variant.stock} available` : 'out of stock'}`}
+                </option>
+              );
+            })}
           </select>
         </label>
       ) : null}
@@ -90,7 +115,7 @@ export function AddToCartButton({
           <label htmlFor="product-quantity" className="mb-2 block text-sm font-medium text-stone-700">
             Quantity{maxQuantity > 0 ? ` · ${maxQuantity} available` : ''}
           </label>
-          <div className="flex w-fit items-center gap-3 rounded-full border border-stone-200 px-2 py-1">
+          <div className="flex w-fit items-center gap-3 rounded-xl border border-stone-200 px-2 py-1">
             <button
               type="button"
               disabled={!canAdd || quantity <= 1 || isAdding}
@@ -131,21 +156,11 @@ export function AddToCartButton({
         type="button"
         disabled={!canAdd || isAdding}
         onClick={addToCart}
-        className="inline-flex w-full items-center justify-center rounded-full bg-stone-900 px-5 py-3 text-sm font-medium text-white transition hover:bg-stone-700 disabled:cursor-not-allowed disabled:opacity-50"
+        className="inline-flex min-h-12 w-full items-center justify-center rounded-full bg-stone-900 px-5 py-3 text-base font-semibold text-white transition hover:bg-stone-700 disabled:cursor-not-allowed disabled:opacity-50"
       >
         {!canAdd ? (variants.length > 0 && !selectedVariant ? 'Choose an available option' : 'Currently unavailable') : isAdding ? 'Adding…' : `Add ${quantity} to cart`}
       </button>
       <p role="status" aria-live="polite" className="min-h-5 text-center text-sm text-stone-600">{message}</p>
-      {addedToCart ? (
-        <div className="flex items-center justify-center gap-5 text-sm font-medium">
-          <Link href="/products" className="text-stone-700 underline underline-offset-4 hover:text-stone-900">
-            Continue shopping
-          </Link>
-          <Link href="/cart" className="text-stone-700 underline underline-offset-4 hover:text-stone-900">
-            View cart
-          </Link>
-        </div>
-      ) : null}
     </div>
   );
 }

@@ -1,5 +1,10 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '@api/lib/prisma';
+import {
+  calculateEffectivePrice,
+  getApplicablePromotion,
+  loadActivePromotions,
+} from '@api/lib/pricing';
 import { isHttpsUrl } from '@api/lib/url-validation';
 
 export type StoreProduct = {
@@ -8,6 +13,12 @@ export type StoreProduct = {
   name: string;
   category: string;
   price: number;
+  regularPrice: number;
+  discountAmount: number;
+  discountPercentage: number;
+  promotionCampaignId: string | null;
+  promotionCampaignName: string | null;
+  compareAtPrice?: number | null;
   stock: number;
   image: string;
   gallery: string[];
@@ -16,7 +27,17 @@ export type StoreProduct = {
   description: string;
   inStock: boolean;
   features: string[];
-  variants: Array<{ id: string; name: string; price: number; stock: number }>;
+  variants: Array<{
+    id: string;
+    name: string;
+    price: number;
+    regularPrice: number;
+    discountAmount: number;
+    discountPercentage: number;
+    promotionCampaignId: string | null;
+    promotionCampaignName: string | null;
+    stock: number;
+  }>;
 };
 
 const productWithCategory = Prisma.validator<Prisma.ProductDefaultArgs>()({
@@ -41,7 +62,10 @@ function requireDatabaseConfiguration() {
   }
 }
 
-function toStoreProduct(product: ProductWithCategory): StoreProduct {
+function toStoreProduct(
+  product: ProductWithCategory,
+  promotions: Awaited<ReturnType<typeof loadActivePromotions>>,
+): StoreProduct {
   const gallery = Array.isArray(product.gallery)
     ? [...new Set(product.gallery.filter((image): image is string => (
       typeof image === 'string'
@@ -50,14 +74,43 @@ function toStoreProduct(product: ProductWithCategory): StoreProduct {
     )))]
     : [];
 
+  const variantPrices = product.variants.map((variant) => {
+    const regularPrice = variant.price ?? product.price;
+    const campaign = getApplicablePromotion(promotions, {
+      productId: product.id,
+      categoryId: product.categoryId,
+      variantId: variant.id,
+    });
+    return {
+      id: variant.id,
+      name: variant.name,
+      stock: variant.stock,
+      ...calculateEffectivePrice(regularPrice, campaign),
+    };
+  });
+  const productCampaign = product.variants.length === 0
+    ? getApplicablePromotion(promotions, {
+      productId: product.id,
+      categoryId: product.categoryId,
+      variantId: null,
+    })
+    : null;
+  const productPrice = product.variants.length > 0
+    ? variantPrices.reduce((lowest, variant) => variant.price < lowest.price ? variant : lowest)
+    : calculateEffectivePrice(product.price, productCampaign);
+
   return {
     id: product.id,
     slug: product.slug,
     name: product.name,
     category: product.category.name,
-    price: product.variants.length
-      ? Math.min(...product.variants.map((variant) => variant.price ?? product.price))
-      : product.price,
+    price: productPrice.price,
+    regularPrice: productPrice.regularPrice,
+    discountAmount: productPrice.discountAmount,
+    discountPercentage: productPrice.discountPercentage,
+    promotionCampaignId: productPrice.promotionCampaignId,
+    promotionCampaignName: productPrice.promotionCampaignName,
+    compareAtPrice: product.compareAtPrice,
     stock: product.stock,
     image: product.image,
     gallery,
@@ -68,12 +121,7 @@ function toStoreProduct(product: ProductWithCategory): StoreProduct {
       ? product.variants.some((variant) => variant.stock > 0)
       : product.stock > 0,
     features: product.subcategory ? [product.subcategory] : [],
-    variants: product.variants.map((variant) => ({
-      id: variant.id,
-      name: variant.name,
-      price: variant.price ?? product.price,
-      stock: variant.stock,
-    })),
+    variants: variantPrices,
   };
 }
 
@@ -103,7 +151,13 @@ export async function listPublishedProducts(options: {
     orderBy: [{ featured: 'desc' }, { createdAt: 'desc' }],
   });
 
-  return products.map(toStoreProduct);
+  const promotions = await loadActivePromotions(prisma, {
+    productIds: products.map((product) => product.id),
+    categoryIds: [...new Set(products.map((product) => product.categoryId))],
+    variantIds: products.flatMap((product) => product.variants.map((variant) => variant.id)),
+  });
+
+  return products.map((product) => toStoreProduct(product, promotions));
 }
 
 export async function getPublishedProductBySlug(slug: string) {
@@ -113,7 +167,13 @@ export async function getPublishedProductBySlug(slug: string) {
     ...productWithCategory,
   });
 
-  return product ? toStoreProduct(product) : null;
+  if (!product) return null;
+  const promotions = await loadActivePromotions(prisma, {
+    productIds: [product.id],
+    categoryIds: [product.categoryId],
+    variantIds: product.variants.map((variant) => variant.id),
+  });
+  return toStoreProduct(product, promotions);
 }
 
 export async function listAdminProducts() {

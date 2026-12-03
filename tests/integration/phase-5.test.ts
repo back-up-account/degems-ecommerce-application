@@ -23,6 +23,7 @@ import { expirePendingOrders, createPendingOrder, hashInvoiceToken } from '@api/
 import { confirmOrderPayment, reportBankTransfer } from '@api/lib/payments';
 import { prisma } from '@api/lib/prisma';
 import { hashPassword, verifyPassword } from '@api/lib/security';
+import { getDemoEnvironmentErrors, isDemoEnvironment } from '@api/lib/demo-environment';
 
 const database = new PrismaClient();
 
@@ -281,6 +282,7 @@ describe('Phase 5 order and payment processing', () => {
       },
     });
     const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
+    const existingDeadlineAt = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000);
     const order = await database.order.create({
       data: {
         customerName: 'Phase Five',
@@ -288,6 +290,7 @@ describe('Phase 5 order and payment processing', () => {
         status: 'pending_payment',
         total: 5_000,
         expiresAt,
+        deliveryDeadlineAt: existingDeadlineAt,
         items: { create: { productId: product.id, name: product.name, quantity: 1, unitPrice: product.price } },
         reservations: { create: { productId: product.id, lineKey: `product:${product.id}`, quantity: 1, expiresAt } },
         invoiceAccesses: { create: { tokenHash: hashInvoiceToken(invoiceToken) } },
@@ -324,6 +327,7 @@ describe('Phase 5 order and payment processing', () => {
       });
       expect(await database.order.findUniqueOrThrow({ where: { id: order.id } })).toMatchObject({
         status: 'confirmed',
+        deliveryDeadlineAt: existingDeadlineAt,
       });
       expect(await database.payment.findUniqueOrThrow({ where: { orderId: order.id } })).toMatchObject({
         status: 'confirmed',
@@ -463,6 +467,125 @@ describe('Phase 5 order and payment processing', () => {
     } finally {
       await database.verificationToken.deleteMany({ where: { identifier } });
       await database.user.delete({ where: { id: user.id } });
+    }
+  });
+
+  it('authenticates only marked demo accounts and grants the demo admin a valid isolated session', async () => {
+    const customerEmail = `demo-customer-${randomUUID()}@example.test`;
+    const adminEmail = `demo-admin-${randomUUID()}@example.test`;
+    const customer = await database.user.create({
+      data: {
+        email: customerEmail,
+        role: 'CUSTOMER',
+        isDemo: true,
+        emailVerified: new Date(),
+      },
+    });
+    const admin = await database.user.create({
+      data: {
+        email: adminEmail,
+        role: 'DEMO_ADMIN',
+        isDemo: true,
+        emailVerified: new Date(),
+      },
+    });
+
+    vi.stubEnv('DEMO_MODE', 'true');
+    vi.stubEnv('DATABASE_URL', process.env.TEST_DATABASE_URL ?? '');
+    vi.stubEnv('DEMO_CUSTOMER_EMAIL', customerEmail);
+    vi.stubEnv('DEMO_ADMIN_EMAIL', adminEmail);
+    vi.stubEnv('DEMO_CHECKOUT_ENABLED', 'false');
+    vi.stubEnv('NOTIFICATION_WEBHOOK_URL', '');
+    vi.stubEnv('CHECKOUT_ORDERS_ENABLED', 'false');
+    vi.stubEnv('NOTIFICATION_WEBHOOK_URL', '');
+    vi.stubEnv('DEGEMS_BANK_NAME', '');
+    vi.stubEnv('DEGEMS_BANK_ACCOUNT_NAME', '');
+    vi.stubEnv('DEGEMS_BANK_ACCOUNT_NUMBER', '');
+    for (const name of ['SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_PASSWORD', 'SMTP_FROM']) {
+      vi.stubEnv(name, '');
+    }
+    expect(getDemoEnvironmentErrors()).toEqual([]);
+    expect(isDemoEnvironment()).toBe(true);
+    expect(await prisma.user.findUnique({ where: { email: customerEmail } })).toMatchObject({
+      id: customer.id,
+      role: 'CUSTOMER',
+      isDemo: true,
+    });
+
+    const provider = authConfig.providers.find((entry) => entry.id === 'credentials');
+    if (!provider || provider.type !== 'credentials') {
+      throw new Error('Credentials provider is not configured.');
+    }
+    const configuredAuthorize: typeof provider.authorize | undefined =
+      Reflect.get(Reflect.get(provider, 'options'), 'authorize');
+    if (typeof configuredAuthorize !== 'function') {
+      throw new Error('Configured credentials authorization callback is not available.');
+    }
+    const request = { headers: new Headers(), body: {}, query: {}, method: 'POST' as const };
+    const customerSession = await configuredAuthorize({ demoLogin: 'customer' }, request);
+    const adminSession = await configuredAuthorize({ demoLogin: 'admin' }, request);
+    vi.stubEnv('DEMO_CUSTOMER_EMAIL', adminEmail);
+    const rejectedRole = await configuredAuthorize({ demoLogin: 'customer' }, request);
+    vi.stubEnv('DEMO_CUSTOMER_EMAIL', customerEmail);
+    const sessionCallback = authConfig.callbacks?.session;
+    if (!sessionCallback) throw new Error('Auth session callback is not configured.');
+
+    try {
+      expect(customerSession).toMatchObject({ id: customer.id, role: 'CUSTOMER' });
+      expect(adminSession).toMatchObject({ id: admin.id, role: 'DEMO_ADMIN' });
+      expect(rejectedRole).toBeNull();
+      const session = await sessionCallback({
+        session: {
+          user: { id: admin.id, role: 'DEMO_ADMIN', email: admin.email },
+          expires: new Date(Date.now() + 60_000).toISOString(),
+        } satisfies Session,
+        token: { sub: admin.id, authVersion: admin.authVersion } satisfies JWT,
+        user: { id: admin.id, email: admin.email, emailVerified: admin.emailVerified } satisfies AdapterUser,
+        newSession: undefined,
+        trigger: 'update',
+      });
+      expect(session.user).toMatchObject({ id: admin.id, role: 'DEMO_ADMIN' });
+
+      vi.stubEnv('DATABASE_URL', 'postgresql://test@localhost/store');
+      expect(await configuredAuthorize({ demoLogin: 'customer' }, request)).toBeNull();
+      expect(await configuredAuthorize({ demoLogin: 'admin' }, request)).toBeNull();
+      expect(await database.auditLog.count({ where: { entityId: { in: [customer.id, admin.id] }, action: 'demo.session.started' } })).toBe(2);
+    } finally {
+      await database.auditLog.deleteMany({ where: { entityId: { in: [customer.id, admin.id] } } });
+      await database.user.deleteMany({ where: { id: { in: [customer.id, admin.id] } } });
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('rejects bank-transfer reports for a demo-only order', async () => {
+    const token = randomBytes(32).toString('base64url');
+    const order = await database.order.create({
+      data: {
+        idempotencyKey: randomUUID(),
+        customerName: 'DEGEMS Demo Customer',
+        customerEmail: 'demo@store.com',
+        status: 'pending_payment',
+        total: 1_000,
+        expiresAt: new Date(Date.now() + 60_000),
+        payment: {
+          create: {
+            method: 'demo',
+            reference: `DEMO-${randomUUID()}`,
+            status: 'pending',
+            amount: 1_000,
+          },
+        },
+        invoiceAccesses: { create: { tokenHash: hashInvoiceToken(token) } },
+      },
+    });
+
+    try {
+      await expect(reportBankTransfer({
+        token,
+        bankTransferReference: 'DEMO-REFERENCE',
+      })).rejects.toMatchObject({ status: 409 });
+    } finally {
+      await database.order.delete({ where: { id: order.id } });
     }
   });
 });

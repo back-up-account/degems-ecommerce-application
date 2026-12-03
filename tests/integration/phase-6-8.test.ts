@@ -94,7 +94,12 @@ describe('administration and notification integration', () => {
         || credentialsProvider.type !== 'credentials') {
         throw new Error('Credentials provider is not configured.');
       }
-      expect(await credentialsProvider.authorize({
+      const configuredAuthorize: typeof credentialsProvider.authorize | undefined =
+        Reflect.get(Reflect.get(credentialsProvider, 'options'), 'authorize');
+      if (typeof configuredAuthorize !== 'function') {
+        throw new Error('Configured credentials authorization callback is not available.');
+      }
+      expect(await configuredAuthorize({
         adminLogin: 'true',
         adminChallenge: challengeResult.challenge,
         mfaCode: 'not-a-code',
@@ -318,6 +323,7 @@ describe('administration and notification integration', () => {
     const input = accountRegistrationSchema.parse({
       name: 'New Customer',
       email,
+      callbackUrl: '/checkout',
     });
 
     try {
@@ -340,6 +346,10 @@ describe('administration and notification integration', () => {
       expect((await database.notification.findFirstOrThrow({
         where: { recipient: email, eventType: 'account_verification' },
       })).secretPayload).toMatch(/^v1\./);
+      expect((await database.notification.findFirstOrThrow({
+        where: { recipient: email, eventType: 'account_verification' },
+        select: { payload: true },
+      })).payload).toMatchObject({ callbackUrl: '/checkout' });
     } finally {
       await database.verificationToken.deleteMany({ where: { identifier: `email-verification:${email}` } });
       await database.pendingAccount.deleteMany({ where: { email } });
@@ -645,7 +655,7 @@ describe('administration and notification integration', () => {
     expect(await database.order.findUniqueOrThrow({ where: { id: fixture.order.id } })).toMatchObject({ status: 'shipped' });
   });
 
-  it('requires carrier details before dispatch and records them on shipment', async () => {
+  it('rejects legacy order status transitions that bypass packaging and dispatch', async () => {
     const fixture = await createOrderFixture({
       orderStatus: 'ready_for_dispatch',
       paymentStatus: 'confirmed',
@@ -653,16 +663,13 @@ describe('administration and notification integration', () => {
     });
 
     await expect(advanceOrderFulfillment(fixture.order.id, 'shipped', fixture.admin.id))
-      .rejects.toMatchObject({ status: 400 });
-    const shipped = await advanceOrderFulfillment(fixture.order.id, 'shipped', fixture.admin.id, {
+      .rejects.toMatchObject({ status: 409 });
+    await expect(advanceOrderFulfillment(fixture.order.id, 'delivered', fixture.admin.id, {
       provider: 'Test carrier',
       reference: 'TRACK-12345',
-    });
-    expect(shipped).toMatchObject({
-      status: 'shipped',
-      dispatchProvider: 'Test carrier',
-      dispatchReference: 'TRACK-12345',
-    });
+    })).rejects.toMatchObject({ status: 409 });
+    expect(await database.order.findUniqueOrThrow({ where: { id: fixture.order.id } }))
+      .toMatchObject({ status: 'ready_for_dispatch' });
   });
 
   it('retries failed notifications and recovers stale processing locks without network access', async () => {
@@ -730,6 +737,7 @@ describe('administration and notification integration', () => {
 
   it('protects metrics and reports healthy and unavailable database health states', async () => {
     vi.stubEnv('METRICS_BEARER_TOKEN', 'test-metrics-token-that-is-at-least-32-chars');
+    vi.stubEnv('METRICS_BEARER_TOKEN_FILE', '');
     expect((await getMetrics(new Request('http://localhost/api/metrics'))).status).toBe(401);
     expect((await getMetrics(new Request('http://localhost/api/metrics', {
       headers: { authorization: 'Bearer wrong-token' },

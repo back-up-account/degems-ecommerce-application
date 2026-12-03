@@ -17,14 +17,17 @@ const signInSchema = z.object({
 export function AccountSignIn({
   callbackUrl,
   googleEnabled = false,
+  demoAccessEnabled = false,
   mode = 'customer',
 }: {
   callbackUrl?: string;
   googleEnabled?: boolean;
+  demoAccessEnabled?: boolean;
   mode?: 'customer' | 'admin';
 }) {
   const [message, setMessage] = useState('');
   const [isGoogleSubmitting, setIsGoogleSubmitting] = useState(false);
+  const [isDemoSubmitting, setIsDemoSubmitting] = useState(false);
   const {
     register,
     handleSubmit,
@@ -65,6 +68,34 @@ export function AccountSignIn({
       window.location.assign(destination.origin === window.location.origin ? destination.href : '/');
     } catch {
       setMessage('Could not sign in right now. Try again shortly.');
+    }
+  }
+
+  async function signInAsDemoCustomer() {
+    setMessage('');
+    setIsDemoSubmitting(true);
+    try {
+      const result = await signIn('credentials', {
+        demoLogin: 'customer',
+        redirect: false,
+      });
+      if (result?.error) {
+        setMessage('Demo customer access is unavailable. Try again shortly.');
+        return;
+      }
+
+      const cartResponse = await fetch('/api/cart/claim', { method: 'POST' });
+      if (!cartResponse.ok) {
+        setMessage('Demo access is signed in, but the cart could not be synchronized. Try again shortly.');
+        return;
+      }
+
+      const destination = new URL(callbackUrl ?? '/', window.location.origin);
+      window.location.assign(destination.origin === window.location.origin ? destination.href : '/');
+    } catch {
+      setMessage('Demo customer access is unavailable. Try again shortly.');
+    } finally {
+      setIsDemoSubmitting(false);
     }
   }
 
@@ -152,6 +183,22 @@ export function AccountSignIn({
         >
           {isGoogleSubmitting ? 'Opening Google…' : 'Continue with Google'}
         </button>
+      ) : null}
+      {demoAccessEnabled && mode === 'customer' ? (
+        <div className="border-t border-stone-200 pt-4">
+          <p className="mb-3 text-center text-xs font-medium uppercase tracking-[0.18em] text-stone-500">Demo access</p>
+          <button
+            type="button"
+            disabled={isDemoSubmitting}
+            onClick={() => void signInAsDemoCustomer()}
+            className="w-full rounded-full border border-stone-300 px-5 py-3 text-sm font-medium text-stone-800 hover:bg-stone-50 disabled:opacity-60"
+          >
+            {isDemoSubmitting ? 'Opening demo…' : 'Try Demo Customer'}
+          </button>
+          <p className="mt-2 text-center text-xs leading-5 text-stone-500">
+            Demo activity uses an isolated demo environment.
+          </p>
+        </div>
       ) : null}
     </div>
   );

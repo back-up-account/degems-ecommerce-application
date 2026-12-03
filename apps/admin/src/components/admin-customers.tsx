@@ -4,7 +4,13 @@ import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import type { AdminCustomer } from '@api/lib/admin-dashboard-types';
 
-export function AdminCustomers({ customers }: { customers: AdminCustomer[] }) {
+export function AdminCustomers({
+  customers,
+  canManage = true,
+}: {
+  customers: AdminCustomer[];
+  canManage?: boolean;
+}) {
   const router = useRouter();
   const [query, setQuery] = useState('');
   const [busyCustomer, setBusyCustomer] = useState<string | null>(null);
@@ -67,7 +73,7 @@ export function AdminCustomers({ customers }: { customers: AdminCustomer[] }) {
                 <th className="pb-3 pr-4 font-medium">Orders</th>
                 <th className="pb-3 pr-4 font-medium">Joined</th>
                 <th className="pb-3 pr-4 font-medium">Account</th>
-                <th className="pb-3 text-right font-medium">Action</th>
+                {canManage ? <th className="pb-3 text-right font-medium">Action</th> : null}
               </tr>
             </thead>
             <tbody>
@@ -80,7 +86,7 @@ export function AdminCustomers({ customers }: { customers: AdminCustomer[] }) {
                   <td className="py-4 pr-4 text-stone-600">{customer.orderCount}</td>
                   <td className="py-4 pr-4 text-stone-600">{new Date(customer.createdAt).toLocaleDateString('en-NG')}</td>
                   <td className="py-4 pr-4 text-stone-600">{customer.disabledAt ? 'Disabled' : 'Active'}</td>
-                  <td className="py-4 text-right">
+                  {canManage ? <td className="py-4 text-right">
                     <button
                       type="button"
                       disabled={busyCustomer === customer.id}
@@ -89,7 +95,7 @@ export function AdminCustomers({ customers }: { customers: AdminCustomer[] }) {
                     >
                       {busyCustomer === customer.id ? 'Saving…' : customer.disabledAt ? 'Enable' : 'Disable'}
                     </button>
-                  </td>
+                  </td> : null}
                 </tr>
               ))}
             </tbody>

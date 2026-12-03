@@ -5,6 +5,7 @@ export default defineConfig({
   resolve: {
     alias: {
       '@api': fileURLToPath(new URL('./apps/api/src', import.meta.url)),
+      '@': fileURLToPath(new URL('./apps/api/src', import.meta.url)),
     },
   },
   test: {

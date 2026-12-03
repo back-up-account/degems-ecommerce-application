@@ -131,6 +131,7 @@ async function patchStaffRole(request: Request) {
       id: true,
       email: true,
       role: true,
+      isDemo: true,
       emailVerified: true,
       disabledAt: true,
       password: true,
@@ -140,7 +141,7 @@ async function patchStaffRole(request: Request) {
       staffSetupExpiresAt: true,
     },
   });
-  if (!target || target.role === 'ADMIN') {
+  if (!target || target.isDemo || target.role === 'ADMIN') {
     return NextResponse.json({ message: 'Only customer and staff accounts can be managed here.' }, { status: 404 });
   }
   if (target.disabledAt && parsed.data.role !== 'CUSTOMER') {
@@ -215,6 +216,34 @@ async function patchStaffRole(request: Request) {
         },
       });
       if (updated.count !== 1) throw new StaffRoleUpdateConflictError();
+
+      if (target.role === 'RIDER' && parsed.data.role !== 'RIDER') {
+        const rider = await transaction.dispatchRider.findUnique({
+          where: { userId: target.id },
+          select: { id: true, active: true },
+        });
+        if (rider) {
+          const detached = await transaction.dispatchRider.updateMany({
+            where: { id: rider.id, userId: target.id },
+            data: { userId: null },
+          });
+          if (detached.count !== 1) throw new StaffRoleUpdateConflictError();
+          await transaction.auditLog.create({
+            data: {
+              actorId: authorization.userId,
+              action: 'dispatch.rider.account.unlinked',
+              entityType: 'DispatchRider',
+              entityId: rider.id,
+              details: {
+                actorRole: authorization.role,
+                previousAccountId: target.id,
+                previousState: rider.active ? 'ACTIVE_LINKED' : 'INACTIVE_LINKED',
+                newState: rider.active ? 'ACTIVE_UNLINKED' : 'INACTIVE_UNLINKED',
+              },
+            },
+          });
+        }
+      }
 
       await transaction.adminRecoveryCode.deleteMany({ where: { userId: target.id } });
       await transaction.adminAuthThrottle.deleteMany({ where: { userId: target.id } });

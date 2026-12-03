@@ -5,6 +5,16 @@ const password = z.string()
   .min(12, 'Use a password with at least 12 characters.')
   .max(128, 'Password must be 128 characters or fewer.');
 const token = z.string().regex(/^[A-Za-z0-9_-]{43}$/, 'This link is invalid or expired.');
+export const accountReturnPathSchema = z.string().max(512).refine((value) => {
+  if (!value.startsWith('/') || value.startsWith('//') || value.includes('\\') || /[\u0000-\u001f]/.test(value)) {
+    return false;
+  }
+  try {
+    return new URL(value, 'https://degems.invalid').origin === 'https://degems.invalid';
+  } catch {
+    return false;
+  }
+}, 'Return path must be a local application path.');
 
 export const accountEmailSchema = z.object({
   email: emailAddress,
@@ -13,6 +23,7 @@ export const accountEmailSchema = z.object({
 export const accountRegistrationSchema = z.object({
   name: z.string().trim().min(2).max(100),
   email: emailAddress,
+  callbackUrl: accountReturnPathSchema.optional(),
 }).strict();
 
 export const accountCompletionSchema = z.object({

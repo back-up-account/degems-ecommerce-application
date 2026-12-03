@@ -3,7 +3,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { authorizeAdminPermission } from '@api/lib/admin-api-auth';
 import { instrumentHttpHandler } from '@api/lib/http-metrics';
-import { confirmOrderPayment, PaymentRequestError } from '@api/lib/payments';
+import { confirmOrderPayment, PaymentRequestError, simulateDemoOrderPayment } from '@api/lib/payments';
 
 const requestSchema = z.object({ orderId: z.string().uuid() });
 
@@ -24,7 +24,9 @@ async function postConfirmOrderPayment(request: Request) {
   }
 
   try {
-    const result = await confirmOrderPayment(parsed.data.orderId, authorization.userId);
+    const result = process.env.DEMO_MODE === 'true'
+      ? await simulateDemoOrderPayment(parsed.data.orderId, authorization.userId)
+      : await confirmOrderPayment(parsed.data.orderId, authorization.userId);
     return NextResponse.json(result);
   } catch (error) {
     if (error instanceof PaymentRequestError) {

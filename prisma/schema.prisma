@@ -5,10 +5,91 @@ generator client {
 enum UserRole {
   CUSTOMER
   ADMIN
+  DEMO_ADMIN
   CATALOG_STAFF
   INVENTORY_STAFF
   FULFILLMENT_STAFF
   FINANCE_STAFF
+  PACKAGING_STAFF
+  DISPATCH_MANAGER
+  RIDER
+}
+
+enum FulfillmentEventStatus {
+  PAYMENT_CONFIRMED
+  AWAITING_PROCESSING
+  FORWARD_TO_PACKAGING
+  PACKAGING_IN_PROGRESS
+  READY_FOR_DISPATCH
+  DISPATCH_ASSIGNED
+  DISPATCH_ACCEPTED
+  DISPATCHED
+  IN_TRANSIT
+  OUT_FOR_DELIVERY
+  DELIVERED
+  DELIVERY_FAILED
+  RESCHEDULED
+}
+
+enum PackagingStatus {
+  ASSIGNED
+  IN_PROGRESS
+  ISSUE_REPORTED
+  COMPLETED
+  READY_FOR_DISPATCH
+}
+
+enum DispatchAssignmentStatus {
+  ASSIGNED
+  ACCEPTED
+  COLLECTED
+  IN_TRANSIT
+  OUT_FOR_DELIVERY
+  DELIVERED
+  FAILED
+  RESCHEDULED
+  REASSIGNED
+}
+
+enum DeliveryAttemptStatus {
+  SUCCESSFUL
+  CUSTOMER_UNAVAILABLE
+  INCORRECT_ADDRESS
+  FAILED
+  RESCHEDULED
+}
+
+enum PromotionDiscountType {
+  PERCENTAGE
+  AMOUNT_OFF
+}
+
+enum PromotionCampaignStatus {
+  DRAFT
+  PUBLISHED
+  PAUSED
+  WITHDRAWN
+}
+
+enum StorefrontBannerType {
+  GREETING
+  FESTIVE
+  PROMOTION
+  NEW_PRODUCT
+  ANNOUNCEMENT
+}
+
+enum StorefrontBannerPlacement {
+  HOME_HERO
+  HOME_ANNOUNCEMENT
+  CATALOG_TOP
+}
+
+enum StorefrontBannerStatus {
+  DRAFT
+  PUBLISHED
+  PAUSED
+  WITHDRAWN
 }
 
 datasource db {
@@ -17,30 +98,39 @@ datasource db {
 }
 
 model User {
-  id                 String              @id @default(uuid()) @db.Uuid
-  name               String?
-  email              String              @unique
-  emailVerified      DateTime?
-  password           String?
-  image              String?
-  role               UserRole            @default(CUSTOMER)
-  disabledAt         DateTime?
-  staffSetupRequired Boolean             @default(false)
-  staffSetupExpiresAt DateTime?
-  authVersion        Int                 @default(0)
-  mfaSecret          String?             @db.Text
-  mfaEnabledAt       DateTime?
-  mfaLastStep        Int?
-  createdAt          DateTime            @default(now())
-  accounts           Account[]
-  sessions           Session[]
-  cart               Cart?
-  orders             Order[]
-  confirmedPayments  Payment[]           @relation("PaymentConfirmedBy")
-  refundedPayments   Payment[]           @relation("PaymentRefundedBy")
-  auditEvents        AuditLog[]
-  adminRecoveryCodes AdminRecoveryCode[]
-  authThrottle       AdminAuthThrottle?
+  id                        String                     @id @default(uuid()) @db.Uuid
+  name                      String?
+  email                     String                     @unique
+  emailVerified             DateTime?
+  password                  String?
+  image                     String?
+  role                      UserRole                   @default(CUSTOMER)
+  isDemo                    Boolean                    @default(false)
+  disabledAt                DateTime?
+  staffSetupRequired        Boolean                    @default(false)
+  staffSetupExpiresAt       DateTime?
+  authVersion               Int                        @default(0)
+  mfaSecret                 String?                    @db.Text
+  mfaEnabledAt              DateTime?
+  mfaLastStep               Int?
+  createdAt                 DateTime                   @default(now())
+  accounts                  Account[]
+  sessions                  Session[]
+  cart                      Cart?
+  orders                    Order[]
+  confirmedPayments         Payment[]                  @relation("PaymentConfirmedBy")
+  refundedPayments          Payment[]                  @relation("PaymentRefundedBy")
+  initiatedPaymentRefunds   PaymentRefund[]            @relation("PaymentRefundInitiatedBy")
+  paymentReconciliationLogs PaymentReconciliationLog[]
+  auditEvents               AuditLog[]
+  adminRecoveryCodes        AdminRecoveryCode[]
+  authThrottle              AdminAuthThrottle?
+  fulfillmentEvents         FulfillmentEvent[]
+  packagingAssignments      OrderPackaging[]
+  dispatchAssignments       DispatchAssignment[]
+  deliveryAttemptActors     DeliveryAttempt[]
+  deliveryHandovers         DeliveryHandover[]
+  riderProfile              DispatchRider?
 }
 
 model AdminAuthThrottle {
@@ -110,12 +200,13 @@ model PendingAccount {
 }
 
 model Category {
-  id          String    @id @default(uuid()) @db.Uuid
-  name        String
-  slug        String    @unique
-  description String?
-  createdAt   DateTime  @default(now())
-  products    Product[]
+  id               String            @id @default(uuid()) @db.Uuid
+  name             String
+  slug             String            @unique
+  description      String?
+  createdAt        DateTime          @default(now())
+  products         Product[]
+  promotionTargets PromotionTarget[]
 }
 
 model Product {
@@ -140,6 +231,7 @@ model Product {
   reservations     InventoryReservation[]
   variants         ProductVariant[]
   cartItems        CartItem[]
+  promotionTargets PromotionTarget[]
 
   @@index([published, featured, createdAt])
 }
@@ -159,13 +251,43 @@ model Cart {
 }
 
 model DeliveryZone {
-  id          String   @id @default(uuid()) @db.Uuid
-  name        String   @unique
-  deliveryFee Int // kobo
-  active      Boolean  @default(true)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-  orders      Order[]
+  id                               String   @id @default(uuid()) @db.Uuid
+  name                             String   @unique
+  deliveryFee                      Int // kobo
+  estimatedDeliveryEnabled         Boolean  @default(false)
+  estimatedDeliveryMinBusinessDays Int      @default(2)
+  estimatedDeliveryMaxBusinessDays Int      @default(3)
+  active                           Boolean  @default(true)
+  createdAt                        DateTime @default(now())
+  updatedAt                        DateTime @updatedAt
+  orders                           Order[]
+
+  @@index([active, name])
+}
+
+model ShippingSettings {
+  id                    Int      @id @default(1)
+  freeShippingEnabled   Boolean  @default(false)
+  pickupStationsEnabled Boolean  @default(false)
+  freeShippingThreshold Int      @default(5000000) // kobo
+  deliveryDeadlineDays  Int      @default(3)
+  updatedAt             DateTime @updatedAt
+}
+
+model PickupLocation {
+  id           String   @id @default(uuid()) @db.Uuid
+  name         String   @unique
+  address      String   @db.Text
+  phone        String
+  email        String?
+  instructions String?  @db.Text
+  openingHours String   @db.Text
+  latitude     Float?
+  longitude    Float?
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  orders       Order[]
 
   @@index([active, name])
 }
@@ -189,70 +311,145 @@ model CartItem {
 }
 
 model ProductVariant {
-  id           String                 @id @default(uuid()) @db.Uuid
-  productId    String                 @db.Uuid
-  sku          String                 @unique
-  name         String
-  attributes   Json?
-  price        Int? // kobo
-  stock        Int                    @default(0)
-  active       Boolean                @default(true)
-  createdAt    DateTime               @default(now())
-  product      Product                @relation(fields: [productId], references: [id], onDelete: Cascade)
-  cartItems    CartItem[]
-  orderItems   OrderItem[]
-  reservations InventoryReservation[]
+  id               String                 @id @default(uuid()) @db.Uuid
+  productId        String                 @db.Uuid
+  sku              String                 @unique
+  name             String
+  attributes       Json?
+  price            Int? // kobo
+  stock            Int                    @default(0)
+  active           Boolean                @default(true)
+  createdAt        DateTime               @default(now())
+  product          Product                @relation(fields: [productId], references: [id], onDelete: Cascade)
+  cartItems        CartItem[]
+  orderItems       OrderItem[]
+  reservations     InventoryReservation[]
+  promotionTargets PromotionTarget[]
 
   @@index([productId])
 }
 
+model PromotionCampaign {
+  id            String                  @id @default(uuid()) @db.Uuid
+  name          String
+  description   String?
+  discountType  PromotionDiscountType
+  discountValue Int // basis points for PERCENTAGE; kobo for AMOUNT_OFF
+  status        PromotionCampaignStatus @default(DRAFT)
+  startsAt      DateTime                @db.Timestamptz(3)
+  endsAt        DateTime                @db.Timestamptz(3)
+  createdAt     DateTime                @default(now())
+  updatedAt     DateTime                @updatedAt
+  targets       PromotionTarget[]
+  orderItems    OrderItem[]
+
+  @@index([status, startsAt, endsAt])
+}
+
+model PromotionTarget {
+  id         String            @id @default(uuid()) @db.Uuid
+  campaignId String            @db.Uuid
+  categoryId String?           @db.Uuid
+  productId  String?           @db.Uuid
+  variantId  String?           @db.Uuid
+  createdAt  DateTime          @default(now())
+  campaign   PromotionCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  category   Category?         @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  product    Product?          @relation(fields: [productId], references: [id], onDelete: Cascade)
+  variant    ProductVariant?   @relation(fields: [variantId], references: [id], onDelete: Cascade)
+
+  @@index([categoryId])
+  @@index([productId])
+  @@index([variantId])
+  @@index([campaignId])
+}
+
+model StorefrontBanner {
+  id              String                    @id @default(uuid()) @db.Uuid
+  headline        String
+  description     String?
+  type            StorefrontBannerType
+  imageUrl        String?
+  backgroundColor String?
+  ctaLabel        String?
+  ctaUrl          String?
+  placement       StorefrontBannerPlacement
+  displayOrder    Int                       @default(0)
+  status          StorefrontBannerStatus    @default(DRAFT)
+  startsAt        DateTime                  @db.Timestamptz(3)
+  endsAt          DateTime                  @db.Timestamptz(3)
+  createdAt       DateTime                  @default(now())
+  updatedAt       DateTime                  @updatedAt
+
+  @@index([status, placement, startsAt, endsAt, displayOrder])
+}
+
 model Order {
-  id                 String                 @id @default(uuid()) @db.Uuid
-  userId             String?                @db.Uuid
-  cartId             String?                @db.Uuid
-  idempotencyKey     String?                @unique
-  customerName       String?
-  customerEmail      String?
-  customerPhone      String?
-  deliveryMethod     String?
-  deliveryFee        Int                    @default(0) // kobo
-  deliveryZoneId     String?                @db.Uuid
-  deliveryZoneName   String?
-  deliveryAddress    String?
-  dispatchProvider   String?
-  dispatchReference  String?
-  cancellationReason String?
-  cancelledAt        DateTime?
-  status             String                 @default("pending")
-  total              Int // kobo
-  currency           String                 @default("NGN")
-  expiresAt          DateTime?
-  createdAt          DateTime               @default(now())
-  updatedAt          DateTime               @updatedAt
-  user               User?                  @relation(fields: [userId], references: [id], onDelete: SetNull)
-  cart               Cart?                  @relation(fields: [cartId], references: [id], onDelete: SetNull)
-  deliveryZone       DeliveryZone?          @relation(fields: [deliveryZoneId], references: [id], onDelete: SetNull)
-  items              OrderItem[]
-  reservations       InventoryReservation[]
-  invoiceAccesses    InvoiceAccess[]
-  payment            Payment?
-  notifications      Notification[]
+  id                               String                     @id @default(uuid()) @db.Uuid
+  userId                           String?                    @db.Uuid
+  cartId                           String?                    @db.Uuid
+  idempotencyKey                   String?                    @unique
+  customerName                     String?
+  customerEmail                    String?
+  customerPhone                    String?
+  deliveryMethod                   String?
+  deliveryFee                      Int                        @default(0) // kobo
+  deliveryZoneId                   String?                    @db.Uuid
+  deliveryZoneName                 String?
+  deliveryAddress                  String?
+  estimatedDeliveryMinBusinessDays Int?
+  estimatedDeliveryMaxBusinessDays Int?
+  pickupLocationId                 String?                    @db.Uuid
+  pickupLocationSnapshot           Json?
+  deliveryDeadlineAt               DateTime?                  @db.Timestamptz(3)
+  dispatchProvider                 String?
+  dispatchReference                String?
+  cancellationReason               String?
+  cancelledAt                      DateTime?
+  status                           String                     @default("pending")
+  total                            Int // kobo
+  currency                         String                     @default("NGN")
+  expiresAt                        DateTime?
+  createdAt                        DateTime                   @default(now())
+  updatedAt                        DateTime                   @updatedAt
+  user                             User?                      @relation(fields: [userId], references: [id], onDelete: SetNull)
+  cart                             Cart?                      @relation(fields: [cartId], references: [id], onDelete: SetNull)
+  deliveryZone                     DeliveryZone?              @relation(fields: [deliveryZoneId], references: [id], onDelete: SetNull)
+  pickupLocation                   PickupLocation?            @relation(fields: [pickupLocationId], references: [id], onDelete: SetNull)
+  items                            OrderItem[]
+  reservations                     InventoryReservation[]
+  invoiceAccesses                  InvoiceAccess[]
+  payment                          Payment?
+  paymentAttempts                  PaymentAttempt[]
+  paymentReconciliationLogs        PaymentReconciliationLog[]
+  notifications                    Notification[]
+  fulfillmentEvents                FulfillmentEvent[]
+  packaging                        OrderPackaging?
+  dispatchAssignments              DispatchAssignment[]
+  deliveryAttempts                 DeliveryAttempt[]
+  handover                         DeliveryHandover?
 
   @@index([status, expiresAt])
+  @@index([deliveryDeadlineAt, status])
 }
 
 model OrderItem {
-  id          String          @id @default(uuid()) @db.Uuid
-  orderId     String          @db.Uuid
-  productId   String?         @db.Uuid
-  variantId   String?         @db.Uuid
-  variantName String?
-  name        String
-  quantity    Int
-  unitPrice   Int // kobo
-  order       Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  product     Product?        @relation(fields: [productId], references: [id], onDelete: SetNull)
-  variant     ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
+  id                    String             @id @default(uuid()) @db.Uuid
+  orderId               String             @db.Uuid
+  productId             String?            @db.Uuid
+  variantId             String?            @db.Uuid
+  variantName           String?
+  name                  String
+  quantity              Int
+  unitPrice             Int // kobo
+  regularUnitPrice      Int?
+  promotionDiscount     Int                @default(0) // per unit, kobo
+  promotionCampaignId   String?            @db.Uuid
+  promotionCampaignName String?
+  order                 Order              @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product               Product?           @relation(fields: [productId], references: [id], onDelete: SetNull)
+  variant               ProductVariant?    @relation(fields: [variantId], references: [id], onDelete: SetNull)
+  promotionCampaign     PromotionCampaign? @relation(fields: [promotionCampaignId], references: [id], onDelete: SetNull)
 }
 
 model InventoryReservation {
@@ -284,24 +481,230 @@ model InvoiceAccess {
   @@index([orderId, createdAt])
 }
 
+model FulfillmentEvent {
+  id              String                 @id @default(uuid()) @db.Uuid
+  orderId         String                 @db.Uuid
+  sourceAuditLogId String?                @unique @db.Uuid
+  status          FulfillmentEventStatus
+  customerVisible Boolean                @default(true)
+  description     String?
+  actorId         String?                @db.Uuid
+  createdAt       DateTime               @default(now())
+  order           Order                  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  sourceAuditLog  AuditLog?              @relation(fields: [sourceAuditLogId], references: [id], onDelete: SetNull)
+  actor           User?                  @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([orderId, createdAt])
+  @@index([status, createdAt])
+}
+
+model OrderPackaging {
+  id              String          @id @default(uuid()) @db.Uuid
+  orderId         String          @unique @db.Uuid
+  assignedStaffId String?         @db.Uuid
+  status          PackagingStatus @default(ASSIGNED)
+  issueNote       String?         @db.Text
+  assignedAt      DateTime?       @default(now())
+  startedAt       DateTime?
+  completedAt     DateTime?
+  readyAt         DateTime?
+  updatedAt       DateTime        @updatedAt
+  order           Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  assignedStaff   User?           @relation(fields: [assignedStaffId], references: [id], onDelete: SetNull)
+
+  @@index([status, assignedAt])
+  @@index([assignedStaffId, status])
+}
+
+model DispatchRider {
+  id               String               @id @default(uuid()) @db.Uuid
+  userId           String?              @unique @db.Uuid
+  name             String
+  phone            String
+  active           Boolean              @default(true)
+  vehicleType      String?
+  vehiclePlate     String?
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+  assignments      DispatchAssignment[]
+  deliveryAttempts DeliveryAttempt[]
+  user             User?                @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([active, name])
+}
+
+model DispatchAssignment {
+  id             String                   @id @default(uuid()) @db.Uuid
+  orderId        String                   @db.Uuid
+  riderId        String                   @db.Uuid
+  assignedById   String                   @db.Uuid
+  status         DispatchAssignmentStatus @default(ASSIGNED)
+  dispatchAt     DateTime?
+  acceptedAt     DateTime?
+  collectedAt    DateTime?
+  deliveredAt    DateTime?
+  reassignedFrom String?
+  createdAt      DateTime                 @default(now())
+  updatedAt      DateTime                 @updatedAt
+  order          Order                    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  rider          DispatchRider            @relation(fields: [riderId], references: [id], onDelete: Restrict)
+  assignedBy     User                     @relation(fields: [assignedById], references: [id], onDelete: Restrict)
+
+  @@index([orderId, createdAt])
+  @@index([riderId, status])
+  @@index([assignedById, createdAt])
+}
+
+model DeliveryAttempt {
+  id            String                @id @default(uuid()) @db.Uuid
+  orderId       String                @db.Uuid
+  riderId       String?               @db.Uuid
+  actorId       String?               @db.Uuid
+  status        DeliveryAttemptStatus
+  note          String?               @db.Text
+  rescheduledAt DateTime?
+  occurredAt    DateTime              @default(now())
+  createdAt     DateTime              @default(now())
+  order         Order                 @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  rider         DispatchRider?        @relation(fields: [riderId], references: [id], onDelete: SetNull)
+  actor         User?                 @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([orderId, occurredAt])
+  @@index([riderId, occurredAt])
+}
+
+model DeliveryHandover {
+  id                   String   @id @default(uuid()) @db.Uuid
+  orderId              String   @unique @db.Uuid
+  actorId              String?  @db.Uuid
+  recipientName        String?
+  confirmationCodeHash String?
+  proofReference       String?
+  handedOverAt         DateTime @default(now())
+  createdAt            DateTime @default(now())
+  order                Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  actor                User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([actorId, handedOverAt])
+}
+
 model Payment {
-  id                    String    @id @default(uuid()) @db.Uuid
-  orderId               String    @unique @db.Uuid
+  id                    String                     @id @default(uuid()) @db.Uuid
+  orderId               String                     @unique @db.Uuid
   method                String
-  reference             String    @unique
-  status                String    @default("pending")
+  reference             String                     @unique
+  status                String                     @default("pending")
   amount                Int // kobo
   provider              String?
-  bankTransferReference String?   @unique
+  bankTransferReference String?                    @unique
   confirmedAt           DateTime?
-  confirmedById         String?   @db.Uuid
-  refundReference       String?   @unique
+  confirmedById         String?                    @db.Uuid
+  refundReference       String?                    @unique
   refundedAt            DateTime?
-  refundedById          String?   @db.Uuid
-  createdAt             DateTime  @default(now())
-  order                 Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  confirmedBy           User?     @relation("PaymentConfirmedBy", fields: [confirmedById], references: [id], onDelete: SetNull)
-  refundedBy            User?     @relation("PaymentRefundedBy", fields: [refundedById], references: [id], onDelete: SetNull)
+  refundedById          String?                    @db.Uuid
+  createdAt             DateTime                   @default(now())
+  order                 Order                      @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  confirmedBy           User?                      @relation("PaymentConfirmedBy", fields: [confirmedById], references: [id], onDelete: SetNull)
+  refundedBy            User?                      @relation("PaymentRefundedBy", fields: [refundedById], references: [id], onDelete: SetNull)
+  attempts              PaymentAttempt[]
+  providerEvents        PaymentProviderEvent[]
+  reconciliationLogs    PaymentReconciliationLog[]
+  refunds               PaymentRefund[]
+}
+
+model PaymentAttempt {
+  id                          String                     @id @default(uuid()) @db.Uuid
+  paymentId                   String                     @db.Uuid
+  orderId                     String                     @db.Uuid
+  provider                    String
+  reference                   String                     @unique
+  providerTransactionId       String?                    @unique
+  amount                      Int // kobo
+  currency                    String                     @default("NGN")
+  receivedAmount              Int?
+  receivedCurrency            String?
+  providerPaidAt              DateTime?
+  status                      String                     @default("initializing")
+  authorizationUrl            String?
+  accessCode                  String?
+  lastInitializationAttemptAt DateTime?
+  lastVerifiedAt              DateTime?
+  lastError                   String?                    @db.Text
+  createdAt                   DateTime                   @default(now())
+  updatedAt                   DateTime                   @updatedAt
+  payment                     Payment                    @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  order                       Order                      @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  providerEvents              PaymentProviderEvent[]
+  reconciliationLogs          PaymentReconciliationLog[]
+  refunds                     PaymentRefund[]
+
+  @@index([orderId, createdAt])
+  @@index([provider, status, lastVerifiedAt])
+}
+
+model PaymentProviderEvent {
+  id              String          @id @default(uuid()) @db.Uuid
+  paymentId       String?         @db.Uuid
+  attemptId       String?         @db.Uuid
+  provider        String
+  eventHash       String
+  eventType       String
+  reference       String?
+  status          String          @default("received")
+  payloadSummary  Json?
+  processingError String?         @db.Text
+  receivedAt      DateTime        @default(now())
+  processedAt     DateTime?
+  payment         Payment?        @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  attempt         PaymentAttempt? @relation(fields: [attemptId], references: [id], onDelete: SetNull)
+
+  @@unique([provider, eventHash])
+  @@index([provider, status, receivedAt])
+  @@index([paymentId, receivedAt])
+}
+
+model PaymentReconciliationLog {
+  id        String          @id @default(uuid()) @db.Uuid
+  orderId   String          @db.Uuid
+  paymentId String          @db.Uuid
+  attemptId String?         @db.Uuid
+  actorId   String?         @db.Uuid
+  action    String
+  result    String
+  details   Json?
+  createdAt DateTime        @default(now())
+  order     Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  payment   Payment         @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  attempt   PaymentAttempt? @relation(fields: [attemptId], references: [id], onDelete: SetNull)
+  actor     User?           @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([orderId, createdAt])
+  @@index([paymentId, createdAt])
+  @@index([action, result, createdAt])
+}
+
+model PaymentRefund {
+  id               String          @id @default(uuid()) @db.Uuid
+  paymentId        String          @db.Uuid
+  attemptId        String?         @db.Uuid
+  initiatedById    String?         @db.Uuid
+  provider         String
+  reference        String          @unique
+  providerRefundId String?         @unique
+  amount           Int // kobo
+  currency         String          @default("NGN")
+  status           String          @default("pending")
+  providerStatus   String?
+  failureMessage   String?         @db.Text
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+  completedAt      DateTime?
+  payment          Payment         @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  attempt          PaymentAttempt? @relation(fields: [attemptId], references: [id], onDelete: SetNull)
+  initiatedBy      User?           @relation("PaymentRefundInitiatedBy", fields: [initiatedById], references: [id], onDelete: SetNull)
+
+  @@index([paymentId, createdAt])
+  @@index([provider, status, updatedAt])
 }
 
 model Notification {
@@ -335,6 +738,7 @@ model AuditLog {
   details    Json?
   createdAt  DateTime @default(now())
   actor      User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  fulfillmentEvents FulfillmentEvent[]
 
   @@index([entityType, entityId, createdAt])
 }

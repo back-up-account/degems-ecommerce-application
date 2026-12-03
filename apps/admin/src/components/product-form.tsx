@@ -3,12 +3,13 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
-import { useFieldArray, useForm } from 'react-hook-form';
+import { useFieldArray, useForm, useWatch } from 'react-hook-form';
 import type { ReactNode } from 'react';
 import type { z } from 'zod';
 import { departments } from '@api/lib/departments';
 import type { EditableProduct } from '@api/lib/admin-dashboard-types';
 import { productInputSchema, type ProductInput } from '@api/lib/product-validation';
+import { calculateReferencePriceSavings, formatNairaFromKobo } from '@api/lib/utils';
 
 type ProductFormValues = z.input<typeof productInputSchema>;
 
@@ -65,6 +66,14 @@ export function ProductForm({
       published: false,
     },
   });
+  const currentPriceNaira = useWatch({ control, name: 'price' });
+  const referencePriceNaira = useWatch({ control, name: 'compareAtPrice' });
+  const referenceSavings = typeof currentPriceNaira === 'number' && typeof referencePriceNaira === 'number'
+    ? calculateReferencePriceSavings(
+      Math.round(currentPriceNaira * 100),
+      Math.round(referencePriceNaira * 100),
+    )
+    : null;
   const { fields, append, remove } = useFieldArray({ control, name: 'variants', keyName: 'formKey' });
 
   async function uploadImage(file: File, target: 'primary' | 'gallery') {
@@ -190,9 +199,15 @@ export function ProductForm({
         <Field label="Price (NGN)" error={errors.price?.message}>
           <input {...register('price', { valueAsNumber: true })} type="number" min="1" step="1" className={inputClass} />
         </Field>
-        <Field label="Compare-at price (NGN)" error={errors.compareAtPrice?.message}>
+        <Field label="Reference price (NGN, optional)" error={errors.compareAtPrice?.message}>
           <input {...register('compareAtPrice', { valueAsNumber: true })} type="number" min="1" step="1" className={inputClass} />
         </Field>
+        <p className="text-xs leading-5 text-stone-600 md:col-span-2">
+          This is an informational reference price, not a scheduled promotion. A lower selling price is shown as below-reference savings; campaign discounts are managed separately.
+          {referenceSavings
+            ? ` Current price is ${formatNairaFromKobo(referenceSavings.amountKobo)} (${referenceSavings.percentage}%) below the reference price.`
+            : ''}
+        </p>
         <Field label="Base stock (for products without active variants)" error={errors.stock?.message}>
           <input
             {...register('stock', { valueAsNumber: true })}

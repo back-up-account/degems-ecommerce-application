@@ -12,8 +12,13 @@ const permissions: AdminPermission[] = [
   'payments.confirm',
   'payments.refund',
   'customers.manage',
+  'customers.view',
   'delivery.manage',
   'notifications.manage',
+  'fulfillment.overview',
+  'packaging.assign',
+  'packaging.manage',
+  'dispatch.manage',
   'staff.manage',
   'security.manage',
   'audit.view',
@@ -21,10 +26,31 @@ const permissions: AdminPermission[] = [
 
 const expectedPermissions: Record<UserRole, AdminPermission[]> = {
   ADMIN: permissions,
+  DEMO_ADMIN: [
+    'catalog.view',
+    'catalog.manage',
+    'inventory.adjust',
+    'orders.view',
+    'orders.fulfill',
+    'orders.cancel',
+    'payments.confirm',
+    'payments.refund',
+    'customers.view',
+    'delivery.manage',
+    'notifications.manage',
+    'fulfillment.overview',
+    'packaging.assign',
+    'packaging.manage',
+    'dispatch.manage',
+    'audit.view',
+  ],
   CATALOG_STAFF: ['catalog.view', 'catalog.manage'],
   INVENTORY_STAFF: ['catalog.view', 'inventory.adjust'],
   FULFILLMENT_STAFF: ['orders.view', 'orders.fulfill'],
   FINANCE_STAFF: ['orders.view', 'payments.confirm', 'payments.refund'],
+  PACKAGING_STAFF: ['fulfillment.overview', 'packaging.manage'],
+  DISPATCH_MANAGER: ['orders.view', 'fulfillment.overview', 'dispatch.manage'],
+  RIDER: [],
   CUSTOMER: [],
 };
 
@@ -39,6 +65,7 @@ describe('admin staff role permissions', () => {
   it('recognizes only non-customer roles as staff', () => {
     expect(isStaffRole('ADMIN')).toBe(true);
     expect(isStaffRole('CATALOG_STAFF')).toBe(true);
+    expect(isStaffRole('DEMO_ADMIN')).toBe(true);
     expect(isStaffRole('CUSTOMER')).toBe(false);
     expect(isStaffRole(null)).toBe(false);
   });

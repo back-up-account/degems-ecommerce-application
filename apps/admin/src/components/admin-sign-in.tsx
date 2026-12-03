@@ -19,10 +19,17 @@ const mfaSchema = z.object({
 
 type Credentials = z.infer<typeof credentialsSchema>;
 
-export function AdminSignIn({ callbackUrl = '/admin' }: { callbackUrl?: string }) {
+export function AdminSignIn({
+  callbackUrl = '/admin',
+  demoAccessEnabled = false,
+}: {
+  callbackUrl?: string;
+  demoAccessEnabled?: boolean;
+}) {
   const [message, setMessage] = useState('');
   const [step, setStep] = useState<'credentials' | 'mfa'>('credentials');
   const [adminChallenge, setAdminChallenge] = useState('');
+  const [demoSubmitting, setDemoSubmitting] = useState(false);
   const credentialsForm = useForm<Credentials>({
     resolver: zodResolver(credentialsSchema),
   });
@@ -101,6 +108,27 @@ export function AdminSignIn({ callbackUrl = '/admin' }: { callbackUrl?: string }
       await finishSignIn({ mfaCode, adminChallenge });
     } catch {
       setMessage('Could not sign in right now. Try again shortly.');
+    }
+  }
+
+  async function signInAsDemoAdmin() {
+    setMessage('');
+    setDemoSubmitting(true);
+    try {
+      const result = await signIn('credentials', {
+        demoLogin: 'admin',
+        redirect: false,
+      });
+      if (result?.error) {
+        setMessage('Demo administrator access is unavailable. Try again shortly.');
+        return;
+      }
+      const destination = new URL(callbackUrl, window.location.origin);
+      window.location.assign(destination.origin === window.location.origin ? destination.href : '/admin');
+    } catch {
+      setMessage('Demo administrator access is unavailable. Try again shortly.');
+    } finally {
+      setDemoSubmitting(false);
     }
   }
 
@@ -200,6 +228,22 @@ export function AdminSignIn({ callbackUrl = '/admin' }: { callbackUrl?: string }
           Forgot password?
         </Link>
       </div>
+      {demoAccessEnabled ? (
+        <div className="border-t border-stone-200 pt-4">
+          <p className="mb-3 text-center text-xs font-medium uppercase tracking-[0.18em] text-stone-500">Demo access</p>
+          <button
+            type="button"
+            disabled={demoSubmitting}
+            onClick={() => void signInAsDemoAdmin()}
+            className="inline-flex h-12 w-full items-center justify-center rounded-full border border-stone-300 px-5 text-sm font-medium text-stone-800 transition-colors hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {demoSubmitting ? 'Opening demo…' : 'Try Demo Admin'}
+          </button>
+          <p className="mt-2 text-center text-xs leading-5 text-stone-500">
+            Sandbox access to isolated demo catalog, campaign, banner, order, and delivery controls.
+          </p>
+        </div>
+      ) : null}
       <p role="status" aria-live="polite" className="text-sm text-red-600">{message}</p>
     </div>
   );

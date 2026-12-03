@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { ArrowLeft, ArrowRight, Lock, UserRound } from 'lucide-react';
 import { AccountRegistration } from '@/components/account-registration';
+import { accountReturnPathSchema } from '@api/lib/account-validation';
 
 export const metadata = {
   title: 'Create a customer account | DEGEMS',
@@ -12,7 +13,8 @@ export default async function AccountSignupPage({
 }: {
   searchParams: Promise<{ callbackUrl?: string }>;
 }) {
-  const { callbackUrl } = await searchParams;
+  const { callbackUrl: candidateCallbackUrl } = await searchParams;
+  const callbackUrl = accountReturnPathSchema.safeParse(candidateCallbackUrl).data;
   const signInHref = callbackUrl
     ? `/account?callbackUrl=${encodeURIComponent(callbackUrl)}`
     : '/account';
@@ -28,7 +30,7 @@ export default async function AccountSignupPage({
           </p>
         </div>
 
-        <AccountRegistration />
+        <AccountRegistration callbackUrl={callbackUrl} />
 
         <div className="mt-7 space-y-3 border-t border-white/10 pt-5 text-sm text-stone-200">
           <p className="flex items-center gap-3">

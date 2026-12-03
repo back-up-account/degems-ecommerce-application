@@ -11,7 +11,7 @@ export function ProductGallery({ name, images }: { name: string; images: string[
 
   return (
     <div>
-      <div className="overflow-hidden rounded-[2rem] border border-stone-200 bg-white shadow-sm">
+      <div className="relative aspect-[4/5] overflow-hidden rounded-3xl bg-stone-50">
         <Image
           src={activeImage}
           alt={`${name}, image ${selectedImage + 1}`}
@@ -19,7 +19,7 @@ export function ProductGallery({ name, images }: { name: string; images: string[
           height={1000}
           unoptimized
           priority
-          className="h-full min-h-[420px] w-full object-cover"
+          className="h-full w-full object-contain p-6 sm:p-10"
         />
       </div>
       {images.length > 1 ? (
@@ -31,7 +31,7 @@ export function ProductGallery({ name, images }: { name: string; images: string[
               aria-label={`Show image ${index + 1} of ${name}`}
               aria-pressed={selectedImage === index}
               onClick={() => setSelectedImage(index)}
-              className={`overflow-hidden rounded-xl border-2 ${selectedImage === index ? 'border-stone-900' : 'border-transparent'}`}
+              className={`overflow-hidden rounded-xl border-2 ${selectedImage === index ? 'border-degems-brand' : 'border-transparent'}`}
             >
               <Image
                 src={image}
@@ -39,7 +39,7 @@ export function ProductGallery({ name, images }: { name: string; images: string[
                 width={80}
                 height={80}
                 unoptimized
-                className="h-16 w-16 object-cover"
+                className="h-16 w-16 bg-stone-50 object-contain p-1"
               />
             </button>
           ))}

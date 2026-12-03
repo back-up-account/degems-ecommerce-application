@@ -72,7 +72,19 @@ export function AdminDashboardClient() {
   }, [router]);
 
   if (state.status === 'loading') {
-    return <main className="mx-auto max-w-7xl px-4 py-12 text-sm text-stone-600">Loading administration…</main>;
+    return (
+      <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8" aria-busy="true" aria-label="Loading administration">
+        <p className="sr-only">Loading administration…</p>
+        <div className="admin-loading-skeleton__title" aria-hidden="true" />
+        <div className="admin-loading-skeleton__layout" aria-hidden="true">
+          <div className="admin-loading-skeleton__nav" />
+          <div>
+            <div className="admin-loading-skeleton__intro" />
+            <div className="admin-loading-skeleton__panel" />
+          </div>
+        </div>
+      </main>
+    );
   }
 
   if (state.status === 'error') {

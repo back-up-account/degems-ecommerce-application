@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { PaymentRequestError, settlePendingOrderPayment } from '@api/lib/payment-settlement';
 import { recordOrderStatus, recordPaymentStatus } from '@api/lib/metrics';
 import { prisma } from '@api/lib/prisma';
+import { calculateReturnRefundAmount, restockReturnedItems } from '@api/lib/return-refund-allocation';
 
 const PAYSTACK_API = 'https://api.paystack.co';
 const PAYSTACK_PROVIDER = 'paystack';
@@ -500,7 +501,12 @@ export async function verifyPaystackTransaction(reference: string) {
   return response;
 }
 
-export async function createPaystackRefund(orderId: string, amountKobo: number | undefined, actorId: string) {
+export async function createPaystackRefund(
+  orderId: string,
+  amountKobo: number | undefined,
+  actorId: string,
+  returnRequestId?: string,
+) {
   if (!Number.isSafeInteger(amountKobo ?? 0)
     || (amountKobo !== undefined && (amountKobo <= 0 || amountKobo > 2_147_483_647))) {
     throw new PaymentRequestError('Refund amount must be a positive whole-kobo integer.', 400);
@@ -508,6 +514,7 @@ export async function createPaystackRefund(orderId: string, amountKobo: number |
   const order = await prisma.order.findUnique({
     where: { id: orderId },
     include: {
+      items: true,
       payment: {
         include: {
           attempts: {
@@ -521,8 +528,24 @@ export async function createPaystackRefund(orderId: string, amountKobo: number |
     },
   });
   if (!order?.payment) throw new PaymentRequestError('Order or payment record not found.', 404);
-  if (order.status !== 'cancelled' || order.payment.method !== PAYSTACK_PROVIDER) {
-    throw new PaymentRequestError('Only a cancelled Paystack order can be refunded through Paystack.', 409);
+  const returnRequest = returnRequestId
+    ? await prisma.returnRequest.findFirst({
+      where: { id: returnRequestId, orderId, status: 'APPROVED' },
+      include: { items: true },
+    })
+    : null;
+  if (returnRequestId && !returnRequest) {
+    throw new PaymentRequestError('An approved return request is required before refunding.', 409);
+  }
+  if (returnRequest
+    ? order.status !== 'delivered'
+    : order.status !== 'cancelled') {
+    throw new PaymentRequestError(returnRequest
+      ? 'Only a delivered order with an approved return can be refunded.'
+      : 'Only a cancelled Paystack order can be refunded through Paystack.', 409);
+  }
+  if (order.payment.method !== PAYSTACK_PROVIDER) {
+    throw new PaymentRequestError('This payment must be refunded through its original payment method.', 409);
   }
   if (!['refund_pending', 'confirmed', 'partially_refunded'].includes(order.payment.status)) {
     throw new PaymentRequestError('This payment is not eligible for a refund.', 409);
@@ -537,6 +560,7 @@ export async function createPaystackRefund(orderId: string, amountKobo: number |
   const refund = await prisma.$transaction(async (database) => {
     const existing = await database.paymentRefund.findMany({
       where: { paymentId: order.payment!.id },
+      include: { returnRequest: { include: { items: true } } },
     });
     if (existing.some((item) => ['initializing', 'pending', 'processing', 'needs-attention', 'verification_required'].includes(item.status))) {
       throw new PaymentRequestError('A previous Paystack refund is unresolved. Reconcile it before starting another.', 409);
@@ -545,7 +569,32 @@ export async function createPaystackRefund(orderId: string, amountKobo: number |
       .filter((item) => item.status === 'processed')
       .reduce((sum, item) => sum + item.amount, 0);
     const remaining = refundableAmount - completedAmount;
-    const amount = amountKobo ?? remaining;
+    let returnAmount: number | undefined;
+    if (returnRequest) {
+      const coupon = order.couponCode
+        ? await database.coupon.findUnique({ where: { code: order.couponCode }, select: { discountType: true } })
+        : null;
+      try {
+        returnAmount = calculateReturnRefundAmount(
+          order.items,
+          returnRequest.items,
+          existing
+            .filter((item) => item.status === 'processed')
+            .flatMap((item) => item.returnRequest?.items ?? []),
+          order.couponDiscount,
+          coupon?.discountType === 'FREE_SHIPPING',
+        );
+      } catch (error) {
+        if (error instanceof RangeError) {
+          throw new PaymentRequestError('The return quantity or refund allocation is no longer valid.', 409);
+        }
+        throw error;
+      }
+    }
+    const amount = returnAmount ?? amountKobo ?? remaining;
+    if (returnAmount !== undefined && amountKobo !== undefined && amountKobo !== returnAmount) {
+      throw new PaymentRequestError('Refund amount does not match the return allocation.', 409);
+    }
     if (amount <= 0 || amount > remaining) {
       throw new PaymentRequestError('Refund amount exceeds the remaining refundable balance.', 409);
     }
@@ -553,6 +602,7 @@ export async function createPaystackRefund(orderId: string, amountKobo: number |
       data: {
         paymentId: order.payment!.id,
         attemptId: attempt.id,
+        returnRequestId: returnRequest?.id,
         initiatedById: actorId,
         provider: PAYSTACK_PROVIDER,
         reference: `DG-REF-${randomBytes(12).toString('hex').toUpperCase()}`,
@@ -687,7 +737,11 @@ async function updatePaystackRefundStatus(
   return prisma.$transaction(async (database) => {
     const refund = await database.paymentRefund.findUnique({
       where: { id: refundId },
-      include: { payment: true, attempt: true },
+      include: {
+        payment: true,
+        attempt: true,
+        returnRequest: { include: { items: true } },
+      },
     });
     if (!refund) throw new PaymentRequestError('Paystack refund was not found.', 404);
     if (refund.status === 'processed'
@@ -695,8 +749,8 @@ async function updatePaystackRefundStatus(
       return { status: refund.status, refundId };
     }
     const completedAt = normalizedStatus === 'processed' ? new Date() : null;
-    await database.paymentRefund.update({
-      where: { id: refundId },
+    const changed = await database.paymentRefund.updateMany({
+      where: { id: refundId, status: refund.status },
       data: {
         providerRefundId,
         providerStatus,
@@ -705,6 +759,36 @@ async function updatePaystackRefundStatus(
         failureMessage: normalizedStatus === 'failed' ? 'Paystack reported that the refund failed.' : null,
       },
     });
+    if (changed.count !== 1) return { status: refund.status, refundId };
+    let inventory = { restockedQuantity: 0, unstockableQuantity: 0 };
+    if (normalizedStatus === 'processed' && refund.returnRequestId) {
+      const markedRefunded = await database.returnRequest.updateMany({
+        where: { id: refund.returnRequestId, status: 'APPROVED' },
+        data: { status: 'REFUNDED', decidedAt: completedAt },
+      });
+      if (markedRefunded.count !== 1 || !refund.returnRequest) {
+        throw new PaymentRequestError('Return status changed before the refund was completed.', 409);
+      }
+      const orderItems = await database.orderItem.findMany({
+        where: { orderId: refund.payment.orderId },
+      });
+      inventory = await restockReturnedItems(database, orderItems, refund.returnRequest.items);
+      await database.auditLog.create({
+        data: {
+          actorId: actorId ?? refund.initiatedById,
+          action: 'return.refunded',
+          entityType: 'ReturnRequest',
+          entityId: refund.returnRequestId,
+          details: {
+            refundId,
+            amountKobo: refund.amount,
+            reference: refund.reference,
+            restockedQuantity: inventory.restockedQuantity,
+            unstockableQuantity: inventory.unstockableQuantity,
+          },
+        },
+      });
+    }
 
     if (normalizedStatus === 'processed' || normalizedStatus === 'failed') {
       const refunds = await database.paymentRefund.findMany({
@@ -751,6 +835,8 @@ async function updatePaystackRefundStatus(
           providerRefundId: providerRefundId ?? refund.providerRefundId,
           providerStatus,
           amountKobo: refund.amount,
+          restockedQuantity: inventory.restockedQuantity,
+          unstockableQuantity: inventory.unstockableQuantity,
         },
       },
     });

@@ -42,6 +42,8 @@ export function ProductForm({
       sku: product.sku,
       categorySlug: product.categorySlug,
       subcategory: product.subcategory ?? '',
+      brand: product.brand ?? '',
+      tags: product.tags.join(', '),
       shortDescription: product.shortDescription,
       description: product.description,
       price: product.price / 100,
@@ -61,6 +63,8 @@ export function ProductForm({
       published: product.published,
     } : {
       categorySlug: departments[0].slug,
+      brand: '',
+      tags: '',
       variants: [],
       featured: false,
       published: false,
@@ -135,6 +139,8 @@ export function ProductForm({
         sku: values.sku,
         categorySlug: values.categorySlug,
         subcategory: values.subcategory,
+        brand: values.brand,
+        tags: values.tags,
         shortDescription: values.shortDescription,
         description: values.description,
         price: values.price / 100,
@@ -168,7 +174,14 @@ export function ProductForm({
         ? `${result.product?.name ?? 'Product'} updated.`
         : `${result.product?.name ?? 'Product'} saved. It will appear in the store when published.`);
       setUploadStatus('');
-      if (!product) reset({ categorySlug: departments[0].slug, variants: [], featured: false, published: false });
+      if (!product) reset({
+        categorySlug: departments[0].slug,
+        brand: '',
+        tags: '',
+        variants: [],
+        featured: false,
+        published: false,
+      });
       router.refresh();
     } catch {
       setMessage('Could not reach the server. Check your connection and try again.');
@@ -195,6 +208,12 @@ export function ProductForm({
         </Field>
         <Field label="Subcategory" error={errors.subcategory?.message}>
           <input {...register('subcategory')} className={inputClass} placeholder="Optional" />
+        </Field>
+        <Field label="Brand (optional)" error={errors.brand?.message}>
+          <input {...register('brand')} className={inputClass} placeholder="Brand name" />
+        </Field>
+        <Field label="Tags (comma-separated)" error={errors.tags?.message as string | undefined}>
+          <input {...register('tags')} className={inputClass} placeholder="home, kitchen, storage" />
         </Field>
         <Field label="Price (NGN)" error={errors.price?.message}>
           <input {...register('price', { valueAsNumber: true })} type="number" min="1" step="1" className={inputClass} />

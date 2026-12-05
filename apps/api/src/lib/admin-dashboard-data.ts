@@ -102,6 +102,10 @@ export async function getAdminDashboardData(role: UserRole): Promise<AdminDashbo
         createdAt: true,
         disabledAt: true,
         _count: { select: { orders: true } },
+        orders: {
+          where: { status: { notIn: ['cancelled', 'expired'] } },
+          select: { total: true },
+        },
       },
     }) : Promise.resolve([]),
     hasAdminPermission(role, 'audit.view') ? prisma.auditLog.findMany({
@@ -123,6 +127,8 @@ export async function getAdminDashboardData(role: UserRole): Promise<AdminDashbo
     sku: product.sku,
     category: { name: product.category.name, slug: product.category.slug },
     subcategory: product.subcategory,
+    brand: product.brand,
+    tags: product.tags,
     shortDescription: canManageCatalog ? product.shortDescription : '',
     description: canManageCatalog ? product.description : '',
     price: canManageCatalog ? product.price : 0,
@@ -241,6 +247,7 @@ export async function getAdminDashboardData(role: UserRole): Promise<AdminDashbo
     createdAt: customer.createdAt.toISOString(),
     disabledAt: customer.disabledAt?.toISOString() ?? null,
     orderCount: customer._count.orders,
+    spend: 'orders' in customer ? customer.orders.reduce((sum, order) => sum + order.total, 0) : 0,
   }));
   const auditEvents: AdminAuditEvent[] = rawAuditEvents.map((event) => ({
     id: event.id,
@@ -271,6 +278,7 @@ export async function getAdminDashboardData(role: UserRole): Promise<AdminDashbo
       notifications: hasAdminPermission(role, 'notifications.manage'),
       fulfillment: hasAdminPermission(role, 'fulfillment.overview'),
       campaigns: canManageCampaigns,
+      operations: canManagePayments || canManageCatalog || canManageCampaigns,
       banners: canManageBanners,
       staff: hasAdminPermission(role, 'staff.manage'),
       security: hasAdminPermission(role, 'security.manage'),

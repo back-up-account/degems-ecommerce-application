@@ -22,7 +22,7 @@ export default async function StorefrontHomePage() {
     ?? products[0];
 
   return (
-    <main className="mx-auto w-full max-w-[88rem] space-y-12 px-4 py-6 sm:space-y-16 sm:px-6 sm:py-10 lg:space-y-20 lg:px-10 lg:py-12">
+    <main id="main-content" className="mx-auto w-full max-w-[88rem] space-y-12 px-4 py-6 sm:space-y-16 sm:px-6 sm:py-10 lg:space-y-20 lg:px-10 lg:py-12">
       <StorefrontBanners banners={homeBanners} />
 
       <section className="overflow-hidden rounded-3xl border border-stone-200 bg-stone-50">

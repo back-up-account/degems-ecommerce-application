@@ -53,10 +53,14 @@ async function getAccountOrders() {
           unitPrice: true,
         },
       },
+      returnRequests: {
+        where: { status: { in: ['PENDING', 'APPROVED', 'REFUNDED'] } },
+        select: { items: { select: { orderItemId: true, quantity: true } } },
+      },
     },
   });
 
-  const trackingOrders = orders.map(({ fulfillmentEvents, deliveryAttempts, payment, ...order }) => {
+  const trackingOrders = orders.map(({ fulfillmentEvents, deliveryAttempts, payment, returnRequests, ...order }) => {
     const paymentEvent = payment?.status === 'confirmed'
       ? [{
         status: 'PAYMENT_CONFIRMED',
@@ -79,6 +83,15 @@ async function getAccountOrders() {
       ...order,
       payment,
       tracking,
+      canReturn: order.status === 'delivered' || combinedEvents.some((event) => event.status === 'DELIVERED'),
+      items: order.items.map((item) => {
+        const alreadyRequested = returnRequests.reduce((quantity, request) => (
+          quantity + request.items
+            .filter((returned) => returned.orderItemId === item.id)
+            .reduce((sum, returned) => sum + returned.quantity, 0)
+        ), 0);
+        return { ...item, returnableQuantity: Math.max(0, item.quantity - alreadyRequested) };
+      }),
     };
   });
 

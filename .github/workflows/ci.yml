@@ -41,7 +41,7 @@ jobs:
       - run: npm run test:unit
       - run: npm run test:integration
       - run: npm run build
-      - run: docker build --tag degems-api:ci --file apps/api/Dockerfile .
-      - run: docker build --build-arg APP_NAME=admin --build-arg BACKEND_API_URL=https://api.example.invalid --tag degems-admin:ci --file Dockerfile.ui .
-      - run: docker build --build-arg APP_NAME=dispatch --build-arg BACKEND_API_URL=https://api.example.invalid --tag degems-dispatch:ci --file Dockerfile.ui .
-      - run: docker build --build-arg APP_NAME=storefront --build-arg BACKEND_API_URL=https://api.example.invalid --tag degems-storefront:ci --file Dockerfile.ui .
+      - run: docker build --tag degems-api:ci --file docker/api.Dockerfile .
+      - run: docker build --build-arg BACKEND_API_URL=https://api.example.invalid --tag degems-admin:ci --file docker/admin.Dockerfile .
+      - run: docker build --build-arg BACKEND_API_URL=https://api.example.invalid --tag degems-dispatch:ci --file docker/dispatch.Dockerfile .
+      - run: docker build --build-arg BACKEND_API_URL=https://api.example.invalid --build-arg STOREFRONT_URL=https://storefront.example.invalid --tag degems-storefront:ci --file docker/storefront.Dockerfile .

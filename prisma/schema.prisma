@@ -64,6 +64,19 @@ enum PromotionDiscountType {
   AMOUNT_OFF
 }
 
+enum CouponDiscountType {
+  PERCENTAGE
+  AMOUNT_OFF
+  FREE_SHIPPING
+}
+
+enum ReturnRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  REFUNDED
+}
+
 enum PromotionCampaignStatus {
   DRAFT
   PUBLISHED
@@ -90,6 +103,26 @@ enum StorefrontBannerStatus {
   PUBLISHED
   PAUSED
   WITHDRAWN
+}
+
+enum NewsletterStatus {
+  PENDING
+  SUBSCRIBED
+  UNSUBSCRIBED
+}
+
+enum LoyaltyTier {
+  MEMBER
+  SILVER
+  GOLD
+  PLATINUM
+}
+
+enum LoyaltyTransactionType {
+  EARN
+  ADJUST
+  REDEEM
+  EXPIRE
 }
 
 datasource db {
@@ -131,6 +164,15 @@ model User {
   deliveryAttemptActors     DeliveryAttempt[]
   deliveryHandovers         DeliveryHandover[]
   riderProfile              DispatchRider?
+  addresses                 CustomerAddress[]
+  reviews                   ProductReview[]
+  wishlists                 Wishlist[]
+  returnRequests            ReturnRequest[]
+  couponRedemptions         CouponRedemption[]
+  newsletterSubscription    NewsletterSubscriber?
+  referralCode              ReferralCode?
+  loyaltyAccount            LoyaltyAccount?
+  decidedReturnRequests     ReturnRequest[]            @relation("ReturnRequestDecidedBy")
 }
 
 model AdminAuthThrottle {
@@ -232,6 +274,10 @@ model Product {
   variants         ProductVariant[]
   cartItems        CartItem[]
   promotionTargets PromotionTarget[]
+  reviews          ProductReview[]
+  wishlistItems    WishlistItem[]
+  brand            String?
+  tags             String[]               @default([])
 
   @@index([published, featured, createdAt])
 }
@@ -346,6 +392,138 @@ model PromotionCampaign {
   @@index([status, startsAt, endsAt])
 }
 
+model Coupon {
+  id               String             @id @default(uuid()) @db.Uuid
+  code             String             @unique
+  discountType     CouponDiscountType
+  discountValue    Int                @default(0) // percentage basis points / fixed kobo; zero for free shipping
+  minimumSubtotal  Int                @default(0)
+  maximumDiscount  Int?
+  usageLimit       Int?
+  usageCount       Int                @default(0)
+  perCustomerLimit Int?
+  startsAt         DateTime           @db.Timestamptz(3)
+  endsAt           DateTime           @db.Timestamptz(3)
+  active           Boolean            @default(true)
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+  redemptions      CouponRedemption[]
+
+  @@index([active, startsAt, endsAt])
+}
+
+model CouponRedemption {
+  id        String   @id @default(uuid()) @db.Uuid
+  couponId  String   @db.Uuid
+  orderId   String   @unique @db.Uuid
+  userId    String?  @db.Uuid
+  code      String
+  discount  Int
+  createdAt DateTime @default(now())
+  coupon    Coupon   @relation(fields: [couponId], references: [id], onDelete: Restrict)
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([couponId, userId, createdAt])
+}
+
+model CustomerAddress {
+  id                String   @id @default(uuid()) @db.Uuid
+  userId            String   @db.Uuid
+  label             String
+  recipient         String
+  phone             String
+  address           String   @db.Text
+  city              String
+  region            String
+  isDefaultShipping Boolean  @default(false)
+  isDefaultBilling  Boolean  @default(false)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([userId, isDefaultShipping])
+  @@index([userId, isDefaultBilling])
+}
+
+model ProductReview {
+  id          String    @id @default(uuid()) @db.Uuid
+  productId   String    @db.Uuid
+  userId      String    @db.Uuid
+  orderId     String    @db.Uuid
+  rating      Int
+  title       String?
+  body        String    @db.Text
+  approved    Boolean   @default(false)
+  moderatedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  product     Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  order       Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@unique([productId, userId, orderId])
+  @@unique([productId, userId])
+  @@index([productId, approved, createdAt])
+}
+
+model Wishlist {
+  id        String         @id @default(uuid()) @db.Uuid
+  userId    String         @db.Uuid
+  name      String         @default("My wishlist")
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items     WishlistItem[]
+
+  @@unique([userId, name])
+}
+
+model WishlistItem {
+  id         String   @id @default(uuid()) @db.Uuid
+  wishlistId String   @db.Uuid
+  productId  String   @db.Uuid
+  createdAt  DateTime @default(now())
+  wishlist   Wishlist @relation(fields: [wishlistId], references: [id], onDelete: Cascade)
+  product    Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([wishlistId, productId])
+  @@index([productId])
+}
+
+model ReturnRequest {
+  id             String              @id @default(uuid()) @db.Uuid
+  orderId        String              @db.Uuid
+  customerId     String              @db.Uuid
+  status         ReturnRequestStatus @default(PENDING)
+  reason         String              @db.Text
+  decisionNote   String?             @db.Text
+  decidedById    String?             @db.Uuid
+  decidedAt      DateTime?
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+  order          Order               @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  customer       User                @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  decidedBy      User?               @relation("ReturnRequestDecidedBy", fields: [decidedById], references: [id], onDelete: SetNull)
+  items          ReturnRequestItem[]
+  paymentRefunds PaymentRefund[]
+
+  @@index([customerId, createdAt])
+  @@index([status, createdAt])
+}
+
+model ReturnRequestItem {
+  id              String        @id @default(uuid()) @db.Uuid
+  returnRequestId String        @db.Uuid
+  orderItemId     String        @db.Uuid
+  quantity        Int
+  returnRequest   ReturnRequest @relation(fields: [returnRequestId], references: [id], onDelete: Cascade)
+  orderItem       OrderItem     @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+
+  @@unique([returnRequestId, orderItemId])
+}
+
 model PromotionTarget {
   id         String            @id @default(uuid()) @db.Uuid
   campaignId String            @db.Uuid
@@ -362,6 +540,75 @@ model PromotionTarget {
   @@index([productId])
   @@index([variantId])
   @@index([campaignId])
+}
+
+model NewsletterSubscriber {
+  id             String          @id @default(uuid()) @db.Uuid
+  email          String          @unique
+  userId         String?         @unique @db.Uuid
+  consent        Boolean         @default(false)
+  consentAt      DateTime?
+  status         NewsletterStatus @default(PENDING)
+  subscribedAt   DateTime?
+  unsubscribedAt DateTime?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  user           User?           @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([status, subscribedAt])
+}
+
+model ReferralCode {
+  id          String     @id @default(uuid()) @db.Uuid
+  userId      String     @unique @db.Uuid
+  code        String     @unique
+  active      Boolean    @default(true)
+  rewardKind  String     @default("placeholder")
+  rewardValue Int        @default(0)
+  createdAt   DateTime   @default(now())
+  user        User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  referrals   Referral[] @relation("ReferralCodeOwner")
+
+  @@index([active, code])
+}
+
+model Referral {
+  id        String       @id @default(uuid()) @db.Uuid
+  codeId    String       @db.Uuid
+  referredId String?     @db.Uuid
+  trackedAt DateTime     @default(now())
+  rewarded  Boolean      @default(false)
+  rewardAt  DateTime?
+  code      ReferralCode @relation("ReferralCodeOwner", fields: [codeId], references: [id], onDelete: Cascade)
+
+  @@index([codeId, trackedAt])
+  @@index([referredId])
+}
+
+model LoyaltyAccount {
+  id             String              @id @default(uuid()) @db.Uuid
+  userId         String              @unique @db.Uuid
+  points         Int                 @default(0)
+  tier           LoyaltyTier         @default(MEMBER)
+  rewardMappings Json                @default("{\"member\":0,\"silver\":500,\"gold\":1500,\"platinum\":5000}")
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+  user           User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions   LoyaltyTransaction[]
+
+  @@index([tier, points])
+}
+
+model LoyaltyTransaction {
+  id        String                 @id @default(uuid()) @db.Uuid
+  accountId String                 @db.Uuid
+  type      LoyaltyTransactionType
+  points    Int
+  reason    String?
+  createdAt DateTime               @default(now())
+  account   LoyaltyAccount         @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([accountId, createdAt])
 }
 
 model StorefrontBanner {
@@ -408,6 +655,8 @@ model Order {
   cancelledAt                      DateTime?
   status                           String                     @default("pending")
   total                            Int // kobo
+  couponCode                       String?
+  couponDiscount                   Int                        @default(0) // kobo
   currency                         String                     @default("NGN")
   expiresAt                        DateTime?
   createdAt                        DateTime                   @default(now())
@@ -428,28 +677,32 @@ model Order {
   dispatchAssignments              DispatchAssignment[]
   deliveryAttempts                 DeliveryAttempt[]
   handover                         DeliveryHandover?
+  couponRedemption                 CouponRedemption?
+  returnRequests                   ReturnRequest[]
+  reviews                          ProductReview[]
 
   @@index([status, expiresAt])
   @@index([deliveryDeadlineAt, status])
 }
 
 model OrderItem {
-  id                    String             @id @default(uuid()) @db.Uuid
-  orderId               String             @db.Uuid
-  productId             String?            @db.Uuid
-  variantId             String?            @db.Uuid
+  id                    String              @id @default(uuid()) @db.Uuid
+  orderId               String              @db.Uuid
+  productId             String?             @db.Uuid
+  variantId             String?             @db.Uuid
   variantName           String?
   name                  String
   quantity              Int
   unitPrice             Int // kobo
   regularUnitPrice      Int?
-  promotionDiscount     Int                @default(0) // per unit, kobo
-  promotionCampaignId   String?            @db.Uuid
+  promotionDiscount     Int                 @default(0) // per unit, kobo
+  promotionCampaignId   String?             @db.Uuid
   promotionCampaignName String?
-  order                 Order              @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  product               Product?           @relation(fields: [productId], references: [id], onDelete: SetNull)
-  variant               ProductVariant?    @relation(fields: [variantId], references: [id], onDelete: SetNull)
-  promotionCampaign     PromotionCampaign? @relation(fields: [promotionCampaignId], references: [id], onDelete: SetNull)
+  order                 Order               @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product               Product?            @relation(fields: [productId], references: [id], onDelete: SetNull)
+  variant               ProductVariant?     @relation(fields: [variantId], references: [id], onDelete: SetNull)
+  promotionCampaign     PromotionCampaign?  @relation(fields: [promotionCampaignId], references: [id], onDelete: SetNull)
+  returnRequests        ReturnRequestItem[]
 }
 
 model InventoryReservation {
@@ -482,17 +735,17 @@ model InvoiceAccess {
 }
 
 model FulfillmentEvent {
-  id              String                 @id @default(uuid()) @db.Uuid
-  orderId         String                 @db.Uuid
+  id               String                 @id @default(uuid()) @db.Uuid
+  orderId          String                 @db.Uuid
   sourceAuditLogId String?                @unique @db.Uuid
-  status          FulfillmentEventStatus
-  customerVisible Boolean                @default(true)
-  description     String?
-  actorId         String?                @db.Uuid
-  createdAt       DateTime               @default(now())
-  order           Order                  @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  sourceAuditLog  AuditLog?              @relation(fields: [sourceAuditLogId], references: [id], onDelete: SetNull)
-  actor           User?                  @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  status           FulfillmentEventStatus
+  customerVisible  Boolean                @default(true)
+  description      String?
+  actorId          String?                @db.Uuid
+  createdAt        DateTime               @default(now())
+  order            Order                  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  sourceAuditLog   AuditLog?              @relation(fields: [sourceAuditLogId], references: [id], onDelete: SetNull)
+  actor            User?                  @relation(fields: [actorId], references: [id], onDelete: SetNull)
 
   @@index([orderId, createdAt])
   @@index([status, createdAt])
@@ -687,6 +940,7 @@ model PaymentRefund {
   id               String          @id @default(uuid()) @db.Uuid
   paymentId        String          @db.Uuid
   attemptId        String?         @db.Uuid
+  returnRequestId  String?         @db.Uuid
   initiatedById    String?         @db.Uuid
   provider         String
   reference        String          @unique
@@ -701,10 +955,12 @@ model PaymentRefund {
   completedAt      DateTime?
   payment          Payment         @relation(fields: [paymentId], references: [id], onDelete: Cascade)
   attempt          PaymentAttempt? @relation(fields: [attemptId], references: [id], onDelete: SetNull)
+  returnRequest    ReturnRequest?  @relation(fields: [returnRequestId], references: [id], onDelete: SetNull)
   initiatedBy      User?           @relation("PaymentRefundInitiatedBy", fields: [initiatedById], references: [id], onDelete: SetNull)
 
   @@index([paymentId, createdAt])
   @@index([provider, status, updatedAt])
+  @@index([returnRequestId])
 }
 
 model Notification {
@@ -730,14 +986,14 @@ model Notification {
 }
 
 model AuditLog {
-  id         String   @id @default(uuid()) @db.Uuid
-  actorId    String?  @db.Uuid
-  action     String
-  entityType String
-  entityId   String
-  details    Json?
-  createdAt  DateTime @default(now())
-  actor      User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  id                String             @id @default(uuid()) @db.Uuid
+  actorId           String?            @db.Uuid
+  action            String
+  entityType        String
+  entityId          String
+  details           Json?
+  createdAt         DateTime           @default(now())
+  actor             User?              @relation(fields: [actorId], references: [id], onDelete: SetNull)
   fulfillmentEvents FulfillmentEvent[]
 
   @@index([entityType, entityId, createdAt])

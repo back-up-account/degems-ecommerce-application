@@ -72,6 +72,7 @@ export function SiteHeader() {
 
           <nav aria-label="Main navigation" className="hidden items-center gap-4 text-sm font-medium text-stone-700 xl:flex 2xl:gap-6">
             <Link href="/products" className="px-1 py-2 transition-colors hover:text-degems-brand">Shop</Link>
+            <Link href="/track-order" className="px-1 py-2 transition-colors hover:text-degems-brand">Track order</Link>
             {departments.map((department) => (
               <Link
                 key={department.slug}
@@ -107,6 +108,13 @@ export function SiteHeader() {
               className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full border border-stone-200 bg-white text-stone-700 transition-colors hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700 sm:hidden"
             >
               <Search className="h-4 w-4" aria-hidden="true" />
+            </Link>
+            <Link
+              href="/track-order"
+              aria-label="Track your order"
+              className="hidden min-h-11 items-center rounded-full px-3 text-xs font-medium text-stone-700 hover:text-degems-brand md:inline-flex"
+            >
+              Track order
             </Link>
             <Link
               href="/account"

@@ -79,6 +79,8 @@ export async function updateProductDetails(productId: string, input: ProductUpda
         image: input.image,
         gallery: input.gallery,
         subcategory: input.subcategory || null,
+        brand: input.brand || null,
+        tags: input.tags,
         sku: input.sku,
         featured: input.featured,
         published: input.published,

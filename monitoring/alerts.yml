@@ -1,14 +1,23 @@
 groups:
   - name: degems-availability
     rules:
-      - alert: DegemsMetricsUnavailable
+      - alert: DegemsApplicationHealthcheckFailed
+        expr: probe_success{job=~"degems-(storefront|admin|dispatch|api|nginx)-probe"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "DEGEMS {{ $labels.service }} health check is failing"
+          description: "The {{ $labels.service }} health endpoint has failed for at least two minutes."
+
+      - alert: DegemsApiMetricsUnavailable
         expr: up{job="degems-api"} == 0
         for: 2m
         labels:
           severity: critical
         annotations:
-          summary: DEGEMS backend API metrics are unavailable
-          description: The authenticated backend API metrics endpoint has failed to scrape for at least two minutes.
+          summary: DEGEMS API metrics are unavailable
+          description: The authenticated API metrics endpoint has failed to scrape for at least two minutes.
 
       - alert: DegemsHighHttpErrorRate
         expr: |
@@ -20,8 +29,21 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: DEGEMS server error rate is elevated
-          description: More than five percent of application requests have returned 5xx responses for ten minutes.
+          summary: DEGEMS API server error rate is elevated
+          description: More than five percent of API route requests have returned 5xx responses for ten minutes.
+
+      - alert: DegemsHighApiLatency
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le) (rate(ecommerce_http_request_duration_seconds_bucket[5m]))
+          ) > 2.5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: DEGEMS API p95 latency is elevated
+          description: API handler p95 latency has exceeded 2.5 seconds for ten minutes.
 
   - name: degems-operations
     rules:

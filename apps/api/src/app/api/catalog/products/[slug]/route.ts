@@ -4,11 +4,14 @@ import {
   getPublishedProductBySlug,
 } from '@api/lib/catalog';
 import { instrumentHttpHandler } from '@api/lib/http-metrics';
+import { publicApiThrottle } from '@api/lib/public-api-throttle';
 
 async function getProduct(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ slug: string }> },
 ) {
+  const throttled = await publicApiThrottle(request, 'catalog-product', 120, 60 * 1000);
+  if (throttled) return throttled;
   const { slug } = await context.params;
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) {
     return NextResponse.json({ message: 'Product not found.' }, { status: 404 });

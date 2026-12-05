@@ -29,6 +29,8 @@ type CheckoutQuoteContext = {
   };
   subtotal: number;
   deliveryFee: number;
+  couponCode?: string | null;
+  couponDiscount?: number;
   total: number;
 };
 
@@ -39,6 +41,8 @@ const claimsSchema = z.object({
   deliveryFingerprint: z.string().regex(/^[a-f0-9]{64}$/),
   subtotal: z.number().int().nonnegative(),
   deliveryFee: z.number().int().nonnegative(),
+  couponCode: z.string().nullable().optional(),
+  couponDiscount: z.number().int().nonnegative().optional(),
   total: z.number().int().nonnegative(),
   expiresAt: z.number().int().positive(),
 }).strict();
@@ -95,6 +99,8 @@ export function createCheckoutQuoteToken(context: CheckoutQuoteContext, now = Da
     deliveryFingerprint: getDeliveryFingerprint(context),
     subtotal: context.subtotal,
     deliveryFee: context.deliveryFee,
+    couponCode: context.couponCode ?? null,
+    couponDiscount: context.couponDiscount ?? 0,
     total: context.total,
     expiresAt,
   };
@@ -134,6 +140,8 @@ export function assertCheckoutQuoteToken(
     || claims.deliveryFingerprint !== getDeliveryFingerprint(context)
     || claims.subtotal !== context.subtotal
     || claims.deliveryFee !== context.deliveryFee
+    || (claims.couponCode ?? null) !== (context.couponCode ?? null)
+    || (claims.couponDiscount ?? 0) !== (context.couponDiscount ?? 0)
     || claims.total !== context.total) {
     throw new CheckoutQuoteChangedError();
   }

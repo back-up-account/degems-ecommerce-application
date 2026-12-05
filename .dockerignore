@@ -10,3 +10,12 @@ coverage
 *.log
 secrets
 deploy/certs
+deploy
+docker
+docker-compose*.yml
+monitoring
+nginx
+.github
+docs
+database
+prisma/migrations

@@ -1,13 +1,23 @@
 import { NextResponse } from 'next/server';
 import { getBankTransferDetails } from '@api/lib/bank-transfer';
+import { authConfig } from '@api/lib/auth';
 import { CartNotConfiguredError, getCurrentCartId, readCurrentCart } from '@api/lib/cart';
 import { createCheckoutQuoteToken } from '@api/lib/checkout-quote-token';
 import { guestCheckoutSchema } from '@api/lib/checkout-validation';
+import { calculateCouponDiscount, CouponValidationError } from '@api/lib/coupons';
 import { DeliveryZoneUnavailableError, PickupLocationUnavailableError, quoteDelivery } from '@api/lib/delivery';
 import { instrumentHttpHandler } from '@api/lib/http-metrics';
 import { isDemoEnvironment } from '@api/lib/demo-environment';
+import { prisma } from '@api/lib/prisma';
+import { getServerSession } from 'next-auth';
+import { publicApiThrottle } from '@api/lib/public-api-throttle';
 
 async function postCheckoutQuote(request: Request) {
+  const throttled = await publicApiThrottle(request, 'coupon-checkout', 30, 15 * 60 * 1000);
+  if (throttled) return throttled;
+  if (Number(request.headers.get('content-length') ?? 0) > 16384) {
+    return NextResponse.json({ message: 'Request details are too large.' }, { status: 413, headers: { 'Cache-Control': 'no-store' } });
+  }
   if (!process.env.DATABASE_URL) {
     return NextResponse.json({ message: 'Product database is not configured.' }, { status: 503 });
   }
@@ -41,7 +51,28 @@ async function postCheckoutQuote(request: Request) {
     }
 
     const delivery = await quoteDelivery(parsed.data, undefined, cart.subtotal);
-    const total = cart.subtotal + delivery.deliveryFee;
+    let couponDiscount = 0;
+    let coupon = null;
+    if (parsed.data.couponCode) {
+      coupon = await prisma.coupon.findUnique({ where: { code: parsed.data.couponCode } });
+      if (!coupon) {
+        return NextResponse.json({ message: 'This coupon is not valid.' }, { status: 409 });
+      }
+      couponDiscount = calculateCouponDiscount(coupon, cart.subtotal, delivery.deliveryFee);
+      if (coupon.perCustomerLimit !== null) {
+        const session = await getServerSession(authConfig);
+        if (!session?.user.id || session.user.role !== 'CUSTOMER') {
+          return NextResponse.json({ message: 'Sign in to use this coupon.' }, { status: 401 });
+        }
+        const priorRedemptions = await prisma.couponRedemption.count({
+          where: { couponId: coupon.id, userId: session.user.id },
+        });
+        if (priorRedemptions >= coupon.perCustomerLimit) {
+          return NextResponse.json({ message: 'You have already used this coupon the maximum number of times.' }, { status: 409 });
+        }
+      }
+    }
+    const total = cart.subtotal + delivery.deliveryFee - couponDiscount;
     if (!Number.isSafeInteger(total) || total > 2_147_483_647) {
       return NextResponse.json({ message: 'The cart total exceeds the supported order amount.' }, { status: 400 });
     }
@@ -60,7 +91,9 @@ async function postCheckoutQuote(request: Request) {
       })),
       delivery,
       subtotal: cart.subtotal,
-      deliveryFee: delivery.deliveryFee,
+      deliveryFee: coupon?.discountType === 'FREE_SHIPPING' ? 0 : delivery.deliveryFee,
+      couponCode: coupon?.code ?? null,
+      couponDiscount,
       total,
     });
 
@@ -83,7 +116,7 @@ async function postCheckoutQuote(request: Request) {
       quote: {
         customer: parsed.data,
         deliveryMethod: delivery.deliveryMethod,
-        deliveryFee: delivery.deliveryFee,
+        deliveryFee: coupon?.discountType === 'FREE_SHIPPING' ? 0 : delivery.deliveryFee,
         deliveryZoneName: delivery.deliveryZoneName,
         deliveryAddress: delivery.deliveryAddress,
         estimatedDeliveryMinBusinessDays: delivery.estimatedDeliveryMinBusinessDays,
@@ -91,7 +124,9 @@ async function postCheckoutQuote(request: Request) {
         estimatedDeliveryStartDate: delivery.estimatedDeliveryStartDate,
         estimatedDeliveryEndDate: delivery.estimatedDeliveryEndDate,
         pickupLocation: delivery.pickupLocationSnapshot,
-        freeShippingApplied: delivery.freeShippingApplied,
+        freeShippingApplied: delivery.freeShippingApplied || coupon?.discountType === 'FREE_SHIPPING',
+        couponCode: coupon?.code ?? null,
+        couponDiscount,
         quoteToken,
         items: cart.items.map((item) => ({
           productId: item.productId,
@@ -117,6 +152,9 @@ async function postCheckoutQuote(request: Request) {
     }
     if (error instanceof PickupLocationUnavailableError) {
       return NextResponse.json({ message: error.message }, { status: 409 });
+    }
+    if (error instanceof CouponValidationError) {
+      return NextResponse.json({ message: error.message }, { status: error.status });
     }
     throw error;
   }

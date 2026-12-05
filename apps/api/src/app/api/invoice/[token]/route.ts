@@ -5,14 +5,20 @@ import { calculateDeliveryCalendarRange } from '@api/lib/delivery-estimate';
 import { instrumentHttpHandler } from '@api/lib/http-metrics';
 import { prisma } from '@api/lib/prisma';
 import { isPaystackEnabled } from '@api/lib/paystack';
+import { publicApiThrottle } from '@api/lib/public-api-throttle';
 
 async function getInvoice(
-  _request: Request,
+  request: Request,
   { params }: { params: Promise<{ token: string }> },
 ) {
+  const throttled = await publicApiThrottle(request, 'invoice-lookups', 20, 15 * 60 * 1000);
+  if (throttled) return throttled;
   const { token } = await params;
   if (!/^[A-Za-z0-9_-]{43}$/.test(token)) {
-    return NextResponse.json({ message: 'Invoice not found.' }, { status: 404 });
+    return NextResponse.json(
+      { message: 'Invoice not found.' },
+      { status: 404, headers: { 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex' } },
+    );
   }
 
   const access = await prisma.invoiceAccess.findUnique({
@@ -35,6 +41,8 @@ async function getInvoice(
           estimatedDeliveryMaxBusinessDays: true,
           pickupLocationSnapshot: true,
           total: true,
+          couponCode: true,
+          couponDiscount: true,
           items: {
             select: { id: true, name: true, variantName: true, quantity: true, unitPrice: true },
           },
@@ -64,7 +72,10 @@ async function getInvoice(
 
   const order = access?.order;
   if (!order?.payment) {
-    return NextResponse.json({ message: 'Invoice not found.' }, { status: 404 });
+    return NextResponse.json(
+      { message: 'Invoice not found.' },
+      { status: 404, headers: { 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex' } },
+    );
   }
 
   const showDeliveryEstimate = order.status !== 'cancelled' && order.status !== 'expired';

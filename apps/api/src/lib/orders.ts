@@ -3,6 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { GuestCheckoutDetails } from '@api/lib/checkout-validation';
 import { quoteDelivery } from '@api/lib/delivery';
 import { assertCheckoutQuoteToken, CheckoutQuoteChangedError } from '@api/lib/checkout-quote-token';
+import { calculateCouponDiscount, CouponValidationError, releaseCouponRedemption } from '@api/lib/coupons';
 import { recordOrderStatus, recordPaymentStatus, recordReservationEvent } from '@api/lib/metrics';
 import { enqueueOrderNotification } from '@api/lib/notifications';
 import { prisma } from '@api/lib/prisma';
@@ -111,7 +112,26 @@ export async function createPendingOrder(input: {
 
       const subtotal = pricedItems.reduce((sum, item) => sum + item.pricing.price * item.quantity, 0);
       const delivery = await quoteDelivery(input.customer, transaction, subtotal);
-      const total = subtotal + delivery.deliveryFee;
+      const coupon = input.customer.couponCode
+        ? await transaction.coupon.findUnique({ where: { code: input.customer.couponCode } })
+        : null;
+      if (input.customer.couponCode && !coupon) {
+        throw new CouponValidationError('This coupon is no longer valid.', 409);
+      }
+      const couponDiscount = coupon
+        ? calculateCouponDiscount(coupon, subtotal, delivery.deliveryFee, now)
+        : 0;
+      const chargedDeliveryFee = coupon?.discountType === 'FREE_SHIPPING' ? 0 : delivery.deliveryFee;
+      if (coupon?.perCustomerLimit !== null && coupon?.perCustomerLimit !== undefined) {
+        if (!cart.userId) throw new CouponValidationError('Sign in to use this coupon.', 401);
+        const priorRedemptions = await transaction.couponRedemption.count({
+          where: { couponId: coupon.id, userId: cart.userId },
+        });
+        if (priorRedemptions >= coupon.perCustomerLimit) {
+          throw new CouponValidationError('You have already used this coupon the maximum number of times.', 409);
+        }
+      }
+      const total = subtotal + delivery.deliveryFee - couponDiscount;
       if (!Number.isSafeInteger(total) || total > MAX_DATABASE_INTEGER) {
         throw new OrderRequestError('The cart total exceeds the supported order amount.', 400);
       }
@@ -127,7 +147,9 @@ export async function createPendingOrder(input: {
           })),
           delivery,
           subtotal,
-          deliveryFee: delivery.deliveryFee,
+          deliveryFee: chargedDeliveryFee,
+          couponCode: coupon?.code ?? null,
+          couponDiscount,
           total,
         });
       }
@@ -158,7 +180,7 @@ export async function createPendingOrder(input: {
           customerEmail: input.customer.email,
           customerPhone: input.customer.phone,
           deliveryMethod: delivery.deliveryMethod,
-          deliveryFee: delivery.deliveryFee,
+          deliveryFee: chargedDeliveryFee,
           deliveryZoneId: delivery.deliveryZoneId,
           deliveryZoneName: delivery.deliveryZoneName,
           deliveryAddress: delivery.deliveryAddress,
@@ -170,6 +192,8 @@ export async function createPendingOrder(input: {
             : {}),
           status: 'pending_payment',
           total,
+          couponCode: coupon?.code,
+          couponDiscount,
           currency: 'NGN',
           expiresAt,
           items: {
@@ -209,6 +233,31 @@ export async function createPendingOrder(input: {
         select: orderSelect,
       });
 
+      if (coupon) {
+        const updatedCoupon = await transaction.coupon.updateMany({
+          where: {
+            id: coupon.id,
+            active: true,
+            startsAt: { lte: now },
+            endsAt: { gt: now },
+            usageCount: coupon.usageCount,
+          },
+          data: { usageCount: { increment: 1 } },
+        });
+        if (updatedCoupon.count !== 1) {
+          throw new CouponValidationError('This coupon was just used or is no longer valid. Request a new quote.', 409);
+        }
+        await transaction.couponRedemption.create({
+          data: {
+            couponId: coupon.id,
+            orderId: order.id,
+            userId: cart.userId,
+            code: coupon.code,
+            discount: couponDiscount,
+          },
+        });
+      }
+
       await enqueueOrderNotification(transaction, {
         orderId: order.id,
         eventType: 'order_created',
@@ -236,6 +285,9 @@ export async function createPendingOrder(input: {
   } catch (error) {
     if (error instanceof CheckoutQuoteChangedError) {
       throw new OrderRequestError(error.message, 409);
+    }
+    if (error instanceof CouponValidationError) {
+      throw new OrderRequestError(error.message, error.status);
     }
     if (error instanceof OrderRequestError) {
       if (error.status === 409) {
@@ -283,6 +335,7 @@ export async function expirePendingOrders(now = new Date(), batchSize = 100) {
           where: { orderId: candidate.id, status: { in: ['pending', 'under_review'] } },
           data: { status: 'expired' },
         });
+        await releaseCouponRedemption(transaction, candidate.id);
 
         const reservations = await transaction.inventoryReservation.findMany({
           where: { orderId: candidate.id, releasedAt: null },

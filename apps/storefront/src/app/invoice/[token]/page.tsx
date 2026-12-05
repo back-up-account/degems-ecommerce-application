@@ -10,6 +10,7 @@ import { getBackendApiOrigin } from '@storefront/lib/catalog-api';
 export const dynamic = 'force-dynamic';
 export const metadata = {
   title: 'DEGEMS invoice',
+  referrer: 'no-referrer',
   robots: { index: false, follow: false },
 };
 
@@ -39,6 +40,8 @@ const invoiceSchema = z.object({
       openingHours: z.string(),
     }).nullable(),
     total: z.number().int(),
+    couponCode: z.string().nullable().optional(),
+    couponDiscount: z.number().int().nonnegative().optional().default(0),
     items: z.array(z.object({
       id: z.string(),
       name: z.string(),
@@ -129,6 +132,12 @@ export default async function InvoicePage({ params }: { params: Promise<{ token:
             <dt>{order.deliveryMethod === 'door_delivery' ? 'Door delivery' : 'Pickup'}</dt>
             <dd>{formatNairaFromKobo(order.deliveryFee)}</dd>
           </div>
+          {order.couponDiscount > 0 ? (
+            <div className="flex justify-between gap-4 text-emerald-700">
+              <dt>{order.couponCode ? `Coupon ${order.couponCode}` : 'Coupon discount'}</dt>
+              <dd>−{formatNairaFromKobo(order.couponDiscount)}</dd>
+            </div>
+          ) : null}
           <div className="flex justify-between gap-4 border-t border-stone-200 pt-3 text-base font-semibold text-stone-900">
             <dt>{payment.method === 'demo' ? 'Demo total (not payable)' : 'Total payable'}</dt>
             <dd>{formatNairaFromKobo(order.total)}</dd>
@@ -172,6 +181,12 @@ export default async function InvoicePage({ params }: { params: Promise<{ token:
           </div>
         ) : null}
       </section>
+
+      <p className="mt-4 text-sm">
+        <a rel="noreferrer" className="font-medium text-stone-700 underline" href="/track-order">
+          Track this order
+        </a>
+      </p>
 
       {payment.method === 'demo' ? (
         <section className="mt-6 rounded-3xl border border-amber-200 bg-amber-50 p-6">

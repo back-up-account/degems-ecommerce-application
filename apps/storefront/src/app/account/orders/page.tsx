@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { AccountOrders } from '@/components/account-orders';
+import { AccountReturnHistory } from '@/components/account-return-history';
 
 export default function AccountOrdersPage() {
   return (
@@ -10,6 +11,7 @@ export default function AccountOrdersPage() {
       </div>
       <section className="space-y-5 rounded-[2rem] border border-stone-200 bg-white p-6 shadow-sm sm:p-8">
         <AccountOrders />
+        <AccountReturnHistory />
         <Link href="/products" className="inline-flex text-sm font-medium text-stone-700 underline">
           Continue shopping
         </Link>

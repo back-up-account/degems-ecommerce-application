@@ -4,6 +4,8 @@ export type EditableProduct = {
   sku: string;
   categorySlug: string;
   subcategory: string | null;
+  brand: string | null;
+  tags: string[];
   shortDescription: string;
   description: string;
   price: number;
@@ -90,6 +92,7 @@ export type AdminCustomer = {
   createdAt: string;
   disabledAt: string | null;
   orderCount: number;
+  spend: number;
 };
 
 export type AdminDeliveryZone = {
@@ -139,6 +142,7 @@ export type AdminSectionId =
   | 'notifications'
   | 'fulfillment'
   | 'campaigns'
+  | 'operations'
   | 'banners'
   | 'staff'
   | 'security'

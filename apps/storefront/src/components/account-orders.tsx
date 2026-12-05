@@ -5,6 +5,7 @@ import { signOut } from 'next-auth/react';
 import { useEffect, useState } from 'react';
 import { formatNairaFromKobo } from '@api/lib/utils';
 import { customerStageLabel, customerTrackingStages, latestCustomerStage } from '@api/lib/customer-tracking';
+import { ReturnRequestForm } from '@/components/return-request-form';
 
 type AccountOrder = {
   id: string;
@@ -16,6 +17,7 @@ type AccountOrder = {
   deliveryZoneName: string | null;
   deliveryDeadlineAt: string | null;
   payment: { status: string } | null;
+  canReturn: boolean;
   tracking: Array<{
     status: string;
     description: string | null;
@@ -28,6 +30,7 @@ type AccountOrder = {
     variantName: string | null;
     quantity: number;
     unitPrice: number;
+    returnableQuantity: number;
   }>;
 };
 
@@ -106,6 +109,7 @@ export function AccountOrders() {
           <div className="flex flex-wrap justify-between gap-3">
             <div>
               <h2 className="font-semibold text-stone-900">Order {order.id.slice(0, 8).toUpperCase()}</h2>
+              <p className="mt-1 break-all text-xs text-stone-500">Order ID: {order.id}</p>
               <p className="mt-1 text-sm text-stone-600">
                 {new Date(order.createdAt).toLocaleDateString('en-NG')} · {order.status.replaceAll('_', ' ')}
               </p>
@@ -183,6 +187,9 @@ export function AccountOrders() {
               </li>
             ))}
           </ul>
+          {order.canReturn && order.items.some((item) => item.returnableQuantity > 0) ? (
+            <ReturnRequestForm orderId={order.id} items={order.items.map((item) => ({ id: item.id, name: item.name, quantity: item.returnableQuantity }))} />
+          ) : null}
         </article>
       )})}
     </div>

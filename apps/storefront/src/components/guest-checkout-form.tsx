@@ -31,6 +31,8 @@ type CheckoutQuote = {
   estimatedDeliveryEndDate: string | null;
   pickupLocation: PickupLocationSummary | null;
   freeShippingApplied: boolean;
+  couponCode: string | null;
+  couponDiscount: number;
   quoteToken: string;
   subtotal: number;
   total: number;
@@ -112,11 +114,38 @@ export function GuestCheckoutForm({
         };
         if (!active) return;
         if (result.user?.id && result.user.role === 'CUSTOMER') {
+          let defaultShipping: {
+            phone?: string;
+            address?: string;
+            city?: string;
+            region?: string;
+          } | null = null;
+          try {
+            const addressResponse = await fetch('/api/account/addresses', { cache: 'no-store' });
+            if (addressResponse.ok) {
+              const addressResult = await addressResponse.json() as {
+                addresses?: Array<{
+                  isDefaultShipping: boolean;
+                  phone: string;
+                  address: string;
+                  city: string;
+                  region: string;
+                }>;
+              };
+              defaultShipping = addressResult.addresses?.find((address) => address.isDefaultShipping) ?? null;
+            }
+          } catch {
+            defaultShipping = null;
+          }
+          if (!active) return;
           reset({
             fullName: result.user.name ?? '',
             email: result.user.email ?? '',
-            phone: '',
+            phone: defaultShipping?.phone ?? '',
             deliveryMethod: 'pickup',
+            ...(defaultShipping
+              ? { deliveryAddress: `${defaultShipping.address}, ${defaultShipping.city}, ${defaultShipping.region}` }
+              : {}),
           });
           setSessionStatus('authenticated');
         } else {
@@ -163,7 +192,7 @@ export function GuestCheckoutForm({
       if (!response.ok || !result.quote || !result.quote.quoteToken || result.orderCreated !== false) {
         setMessage(result.message ?? 'Checkout details could not be validated.');
         if (result.errors) {
-          for (const field of ['fullName', 'email', 'phone', 'deliveryZoneId', 'deliveryAddress'] as const) {
+          for (const field of ['fullName', 'email', 'phone', 'couponCode', 'deliveryZoneId', 'deliveryAddress'] as const) {
             const firstMessage = result.errors[field]?.[0];
             if (firstMessage) setError(field, { message: firstMessage });
           }
@@ -276,6 +305,9 @@ export function GuestCheckoutForm({
         <Field label="Nigerian mobile number" error={errors.phone?.message}>
           <input {...register('phone', { onChange: invalidateQuote })} type="tel" autoComplete="tel" placeholder="08012345678 or +2348012345678" className={inputClass} />
         </Field>
+        <Field label="Coupon code (optional)" error={errors.couponCode?.message}>
+          <input {...register('couponCode', { onChange: invalidateQuote })} autoComplete="off" className={inputClass} />
+        </Field>
 
         <div className="rounded-2xl border border-stone-200 bg-stone-50 p-4 sm:p-5">
           <p className="text-sm font-medium text-stone-900">Delivery option</p>
@@ -375,6 +407,11 @@ export function GuestCheckoutForm({
               : `Door delivery${quote.deliveryZoneName ? ` · ${quote.deliveryZoneName}` : ''}`}
             : {quote.freeShippingApplied ? 'FREE' : formatNairaFromKobo(quote.deliveryFee)} · Total: {formatNairaFromKobo(quote.total)}
           </p>
+          {quote.couponCode ? (
+            <p className="mt-1 text-emerald-800">
+              Coupon {quote.couponCode}: −{formatNairaFromKobo(quote.couponDiscount)}
+            </p>
+          ) : null}
           {quote.deliveryMethod === 'door_delivery'
             && typeof quote.estimatedDeliveryMinBusinessDays === 'number'
             && typeof quote.estimatedDeliveryMaxBusinessDays === 'number' ? (

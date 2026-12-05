@@ -32,6 +32,12 @@ export default async function AccountPage({
         <Link href="/account/orders" className="mt-4 inline-flex text-sm font-medium text-stone-600 underline">
           View my orders
         </Link>
+        <Link href="/account/profile" className="ml-4 mt-4 inline-flex text-sm font-medium text-stone-600 underline">
+          Profile and addresses
+        </Link>
+        <Link href="/account/wishlist" className="ml-4 mt-4 inline-flex text-sm font-medium text-stone-600 underline">
+          My wishlist
+        </Link>
 
         <div className="mt-7 border-t border-stone-200 pt-5 text-center">
           <p className="text-sm text-stone-600">New to DEGEMS?</p>

@@ -3,6 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import type { AdminCustomer } from '@api/lib/admin-dashboard-types';
+import { formatNairaFromKobo } from '@api/lib/utils';
 
 export function AdminCustomers({
   customers,
@@ -71,6 +72,7 @@ export function AdminCustomers({
               <tr>
                 <th className="pb-3 pr-4 font-medium">Customer</th>
                 <th className="pb-3 pr-4 font-medium">Orders</th>
+                <th className="pb-3 pr-4 font-medium">Spend</th>
                 <th className="pb-3 pr-4 font-medium">Joined</th>
                 <th className="pb-3 pr-4 font-medium">Account</th>
                 {canManage ? <th className="pb-3 text-right font-medium">Action</th> : null}
@@ -84,6 +86,7 @@ export function AdminCustomers({
                     <p className="text-stone-600">{customer.email}</p>
                   </td>
                   <td className="py-4 pr-4 text-stone-600">{customer.orderCount}</td>
+                  <td className="py-4 pr-4 text-stone-600">{formatNairaFromKobo(customer.spend)}</td>
                   <td className="py-4 pr-4 text-stone-600">{new Date(customer.createdAt).toLocaleDateString('en-NG')}</td>
                   <td className="py-4 pr-4 text-stone-600">{customer.disabledAt ? 'Disabled' : 'Active'}</td>
                   {canManage ? <td className="py-4 text-right">

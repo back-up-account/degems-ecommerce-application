@@ -3,6 +3,8 @@ import Link from 'next/link';
 import { Geist, Geist_Mono } from 'next/font/google';
 import { SiteHeader } from '@/components/site-header';
 import { departments } from '@api/lib/departments';
+import { NewsletterSignup } from '@/components/newsletter-signup';
+import { ReferralTracker } from '@/components/referral-tracker';
 import './globals.css';
 
 const geistSans = Geist({
@@ -24,6 +26,10 @@ export default function StorefrontLayout({ children }: Readonly<{ children: Reac
   return (
     <html lang="en" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
       <body className="storefront-shell min-h-full bg-white text-foreground">
+        <Link href="#main-content" className="sr-only fixed left-4 top-4 z-[100] rounded-lg bg-stone-900 px-4 py-3 text-sm font-semibold text-white focus:not-sr-only focus:outline-none focus:ring-2 focus:ring-white">
+          Skip to main content
+        </Link>
+        <ReferralTracker />
         <SiteHeader />
         {children}
         <footer className="mt-16 border-t border-stone-200 bg-stone-50">
@@ -63,6 +69,8 @@ export default function StorefrontLayout({ children }: Readonly<{ children: Reac
               <p className="mt-4 text-base leading-7 text-stone-600">
                 Product availability is checked before purchase. Delivery options and fees are confirmed during checkout.
               </p>
+              <h2 className="mt-6 text-sm font-semibold text-stone-900">DEGEMS updates</h2>
+              <NewsletterSignup />
             </div>
           </div>
           <div className="border-t border-stone-200">

@@ -15,6 +15,10 @@ const galleryImages = z.preprocess(
   },
   z.array(httpsImageUrl).max(8, 'A product gallery can contain at most eight additional images.'),
 );
+const productTags = z.preprocess(
+  (value) => typeof value === 'string' ? value.split(',').map((tag) => tag.trim()).filter(Boolean) : value ?? [],
+  z.array(z.string().trim().min(1).max(40)).max(20).transform((tags) => [...new Set(tags)]),
+);
 
 const variantSchema = z.object({
   id: z.string().uuid().optional(),
@@ -37,6 +41,8 @@ const productDetailsSchema = z.object({
     (value) => departments.some((department) => department.slug === value),
     'Choose a supported DEGEMS department.',
   ),
+  brand: z.string().trim().max(80).optional().default(''),
+  tags: productTags,
   subcategory: z.string().trim().max(80).optional().default(''),
   shortDescription: z.string().trim().min(10).max(240),
   description: z.string().trim().min(20).max(5000),

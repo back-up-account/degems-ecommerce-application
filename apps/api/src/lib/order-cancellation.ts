@@ -3,6 +3,7 @@ import { enqueueOrderNotification } from '@api/lib/notifications';
 import { recordOrderStatus, recordPaymentStatus, recordReservationEvent } from '@api/lib/metrics';
 import { prisma } from '@api/lib/prisma';
 import { isDemoEnvironment } from '@api/lib/demo-environment';
+import { releaseCouponRedemption } from '@api/lib/coupons';
 
 const cancellableStatuses = ['pending_payment', 'payment_under_review', 'confirmed', 'processing', 'ready_for_dispatch', 'expired'];
 
@@ -55,6 +56,7 @@ export async function cancelOrder(orderId: string, reason: string, adminId: stri
     if (updatedOrder.count !== 1 || updatedPayment.count !== 1) {
       throw new OrderCancellationError('Order or payment changed at the same time. Reload and try again.', 409);
     }
+    await releaseCouponRedemption(transaction, order.id);
 
     for (const reservation of order.reservations) {
       if (reservation.releasedAt) continue;

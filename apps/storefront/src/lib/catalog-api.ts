@@ -147,18 +147,48 @@ export function getBackendApiOrigin() {
 export async function listCatalogProducts(filters: {
   category?: string;
   search?: string;
-} = {}): Promise<{ configured: boolean; products: StoreProduct[] }> {
+  page?: number;
+  minPriceNaira?: number;
+  maxPriceNaira?: number;
+  availability?: 'all' | 'in_stock';
+  sort?: 'newest' | 'price_asc' | 'price_desc' | 'name_asc' | 'best_sellers' | 'trending';
+} = {}): Promise<{
+  configured: boolean;
+  products: StoreProduct[];
+  pagination: { page: number; pageSize: number; total: number; pageCount: number };
+}> {
   const url = new URL('/api/catalog/products', getBackendApiOrigin());
   if (filters.category) url.searchParams.set('category', filters.category);
   if (filters.search) url.searchParams.set('q', filters.search);
+  if (filters.page) url.searchParams.set('page', String(filters.page));
+  if (filters.minPriceNaira !== undefined) url.searchParams.set('minPrice', String(filters.minPriceNaira * 100));
+  if (filters.maxPriceNaira !== undefined) url.searchParams.set('maxPrice', String(filters.maxPriceNaira * 100));
+  if (filters.availability) url.searchParams.set('availability', filters.availability);
+  if (filters.sort) url.searchParams.set('sort', filters.sort);
 
   const response = await fetch(url, { cache: 'no-store' });
-  if (response.status === 503) return { configured: false, products: [] };
+  if (response.status === 503) return {
+    configured: false,
+    products: [],
+    pagination: { page: 1, pageSize: 24, total: 0, pageCount: 1 },
+  };
   if (!response.ok) throw new BackendApiError(`Product catalogue request failed (${response.status}).`);
 
-  const result = z.object({ products: z.array(productSchema) }).safeParse(await response.json());
+  const result = z.object({
+    products: z.array(productSchema),
+    pagination: z.object({
+      page: z.number().int(),
+      pageSize: z.number().int(),
+      total: z.number().int(),
+      pageCount: z.number().int(),
+    }),
+  }).safeParse(await response.json());
   if (!result.success) throw new BackendApiError('Product catalogue response was invalid.');
-  return { configured: true, products: result.data.products.map(normalizeProduct) };
+  return {
+    configured: true,
+    products: result.data.products.map(normalizeProduct),
+    pagination: result.data.pagination,
+  };
 }
 
 export async function getCatalogProduct(slug: string): Promise<StoreProduct | null> {
@@ -171,6 +201,16 @@ export async function getCatalogProduct(slug: string): Promise<StoreProduct | nu
   const result = z.object({ product: productSchema }).safeParse(await response.json());
   if (!result.success) throw new BackendApiError('Product response was invalid.');
   return normalizeProduct(result.data.product);
+}
+
+export async function getRelatedCatalogProducts(slug: string): Promise<StoreProduct[]> {
+  const url = new URL(`/api/catalog/products/${encodeURIComponent(slug)}/related`, getBackendApiOrigin());
+  const response = await fetch(url, { cache: 'no-store' });
+  if (response.status === 404 || response.status === 503) return [];
+  if (!response.ok) throw new BackendApiError(`Related products request failed (${response.status}).`);
+  const result = z.object({ products: z.array(productSchema) }).safeParse(await response.json());
+  if (!result.success) throw new BackendApiError('Related products response was invalid.');
+  return result.data.products.map(normalizeProduct);
 }
 
 export async function getStorefrontBanners(

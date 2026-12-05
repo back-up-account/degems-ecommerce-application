@@ -13,6 +13,13 @@ const guestContactSchema = z.object({
       'Enter a valid Nigerian mobile number.',
     )
     .transform((value) => (value.startsWith('0') ? `+234${value.slice(1)}` : value.startsWith('+') ? value : `+${value}`)),
+  couponCode: z.preprocess(
+    (value) => typeof value === 'string' && value.trim() === '' ? undefined : value,
+    z.string().trim().min(3).max(40)
+      .regex(/^[A-Za-z0-9_-]+$/)
+      .transform((value) => value.toUpperCase())
+      .optional(),
+  ),
 });
 
 const pickupCheckoutSchema = guestContactSchema.extend({

@@ -9,6 +9,7 @@ import {
   Route,
   Sparkles,
   ShieldCheck,
+  ClipboardCheck,
   ShoppingCart,
   UserCog,
   Users,
@@ -32,6 +33,7 @@ import { AdminSecuritySettings } from '@/components/admin-security-settings';
 import { AdminStaffManager } from '@/components/admin-staff-manager';
 import { DeliveryZoneManager } from '@/components/delivery-zone-manager';
 import { ShippingOptionsManager } from '@/components/shipping-options-manager';
+import { AdminOperations } from '@/components/admin-operations';
 
 const sectionDetails: Record<AdminSectionId, { label: string; description: string; icon: LucideIcon }> = {
   catalog: {
@@ -68,6 +70,11 @@ const sectionDetails: Record<AdminSectionId, { label: string; description: strin
     label: 'Promotional campaigns',
     description: 'Schedule product, variant, or catalogue discounts with server-validated pricing.',
     icon: Sparkles,
+  },
+  operations: {
+    label: 'Returns, reviews & coupons',
+    description: 'Process customer operations and monitor coupon redemptions.',
+    icon: ClipboardCheck,
   },
   banners: {
     label: 'Banners & announcements',
@@ -253,6 +260,7 @@ export function AdminDashboard({
           {activeDetails.id === 'campaigns' ? (
             <AdminCampaignManager canManage={canManageCampaigns} canPublish={canPublishCampaigns} />
           ) : null}
+          {activeDetails.id === 'operations' ? <AdminOperations /> : null}
           {activeDetails.id === 'banners' ? (
             <AdminBannerManager canManage={canManageBanners} canPublish={canPublishBanners} />
           ) : null}
